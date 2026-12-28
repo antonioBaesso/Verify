@@ -1,0 +1,63 @@
+* { transition: none; }
+window, .page { background: @v_page; color: @v_text; font-family: Inter, "Noto Sans", Cantarell, sans-serif; }
+label { color: inherit; }
+.side { background: @v_side; }
+.status { background: @v_side; padding: 7px 16px; }
+.logo { background: @v_selected; border-radius: 7px; min-width: 35px; min-height: 35px; }
+.accent { color: @v_accent; }
+.muted { color: @v_muted; }
+.small { font-size: 12px; }
+.body { font-size: 13px; }
+.mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 12px; }
+.caption { color: @v_muted; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; }
+.section { color: @v_accent; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; }
+.title { font-size: 29px; font-weight: 700; }
+.heading { font-size: 16px; font-weight: 600; }
+.strong { font-weight: 600; }
+separator { background: @v_border; min-height: 1px; }
+
+.panel { background: @v_panel; border: 1px solid @v_border; border-radius: 8px; }
+.inset { background: @v_inset; border-radius: 5px; padding: 9px; }
+.raised { background: @v_raised; border-radius: 6px; padding: 10px; }
+.notice { background: @v_notice; border: 1px solid @v_border; border-radius: 8px; padding: 13px; }
+.notice.warning { background: @v_warning_back; }
+.notice.warning image { color: @v_warning; }
+.notice image { color: @v_accent; }
+
+.tag { border-radius: 4px; padding: 3px 8px; font-size: 12px; font-weight: 600; background: @v_raised; color: @v_text; }
+.tag.accent { background: @v_selected; color: @v_accent; }
+.tag.warning { background: @v_warning_back; color: @v_warning; }
+
+button, dropdown > button, entry {
+  background: @v_raised; color: @v_text; border: 1px solid @v_border; border-radius: 6px;
+  box-shadow: none; text-shadow: none; font-size: 13px; min-height: 22px;
+}
+button:hover { background: mix(@v_raised, @v_accent, 0.12); }
+button:disabled { color: alpha(@v_muted, 0.6); }
+button.primary { background: @v_button; color: @v_on_button; border-color: @v_button; font-weight: 600; }
+button.primary:hover { background: mix(@v_button, @v_text, 0.15); }
+button.danger { background: @v_danger_back; color: @v_danger; border-color: @v_danger_border; }
+button.pill { background: @v_raised; border-color: transparent; border-radius: 5px; padding: 2px 9px; font-size: 12px; font-weight: 600; }
+button.pill:checked { background: @v_selected; color: @v_accent; }
+button.place { background: transparent; border-color: transparent; padding: 7px 10px; font-size: 14px; }
+button.place:hover { background: @v_raised; }
+button.place:checked { background: @v_selected; border-color: @v_selected_border; color: @v_accent; font-weight: 600; }
+button:focus-visible, row:focus-visible, entry:focus-within { outline: 2px solid @v_accent; outline-offset: -2px; }
+entry { background: @v_page; padding: 0 9px; }
+entry image { color: @v_muted; }
+
+list { background: transparent; color: @v_text; }
+list.choices > row { padding: 10px 12px; border-top: 1px solid @v_border; border-radius: 0; }
+list.choices > row:hover { background: @v_raised; }
+list.choices > row:selected { background: @v_selected; color: @v_text; }
+row.failed image { color: @v_danger; }
+.stripe { background: @v_raised; }
+.line { padding: 6px 15px; }
+
+popover > contents { background: @v_panel; color: @v_text; border: 1px solid @v_border; }
+popover listview, popover list { background: transparent; }
+calendar { background: @v_panel; color: @v_text; border-color: @v_border; }
+calendar > header { border-color: @v_border; }
+textview, textview > text { background: @v_inset; color: @v_text; }
+headerbar { background: @v_side; color: @v_text; box-shadow: none; border-bottom: 1px solid @v_border; }
+headerbar button { background: transparent; border-color: transparent; }

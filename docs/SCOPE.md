@@ -67,7 +67,7 @@ keep the old library. The clock starts at the boot or at the restart of the serv
 
 - Downgrading packages or restoring snapshots
 - AI, accounts, cloud or telemetry
-- apt, dnf and other package managers
+- Debian and Fedora, which come in stage 6, and other package managers
 - CPU/RAM monitor, notifications and a Plasma widget
 
 ## What was checked on the development machine
@@ -80,7 +80,7 @@ keep the old library. The clock starts at the boot or at the restart of the serv
 | There are 35 error lines in the current boot | Without grouping and comparing, the list is noise |
 | There is one real failure: the Vesktop autostart | A good first test case |
 | The system uses btrfs, snapper and two kernels | Downgrading is viable in a future version |
-| Rust and CMake are not installed | They are needed for the core and to build Flutter on Linux |
+| GTK 4 is installed, and Rust is not | The window needs no other library, and Rust is needed to build |
 
 ## Architecture
 
@@ -92,18 +92,17 @@ flowchart LR
     C["Collector (Rust)<br>user timer"] --> DB[("SQLite<br>local history")]
     DB --> N["Core (Rust)<br>pure rules"]
     N --> CLI["CLI"]
-    N --> B["Session<br>D-Bus service"]
-    B --> UI["Interface (Flutter)"]
+    N --> UI["Interface (GTK 4)"]
 ```
 
 | Decision | Why |
 |---|---|
-| Rust in the core | Light program, good at reading large logs, and a new skill in the portfolio |
-| Flutter in the interface | Reuses the experience from Kairos |
+| Rust in the whole project | Light program, good at reading large logs, and a new skill in the portfolio |
+| GTK 4 in the interface | Every common distribution has it, with calendar, text selection and screen reader support |
+| No D-Bus service | The window uses the Rust code directly, and no other program can ask for the data |
 | A systemd timer, not a process that is always running | Collecting now and then is enough, with minimal cost while idle |
 | Its own SQLite file | The journal erases the past; without it there is no "before" to compare with |
 | CLI before the interface | Proves the rules early and is already useful on its own |
-| D-Bus only in stage 4 | The CLI does not need it |
 
 Planned structure:
 
@@ -112,9 +111,10 @@ Verify/
 ├── crates/
 │   ├── core/       pure rules, with no access to the system
 │   ├── collector/  pacman, journal, systemd and SQLite
+│   ├── words/      texts in both languages and the report
 │   ├── cli/        terminal command
-│   └── service/    D-Bus
-├── app/            Flutter interface
+│   └── app/        GTK 4 window
+├── packaging/      Arch packages
 ├── fixtures/       real logs, without personal data
 └── docs/
 ```
@@ -126,8 +126,10 @@ Each stage ends with something that works.
 1. **History.** The CLI lists the transactions in `pacman.log`.
 2. **Errors.** Collector, SQLite, timer and grouping of messages.
 3. **Suspects.** Rules, reasons and report. *The CLI can already be published.*
-4. **Interface.** D-Bus service, timeline, details and light/dark theme.
-5. **Launch.** AUR package, README with a GIF, CI and a release.
+4. **Interface.** Window with the errors, timeline, details and light/dark theme.
+5. **Launch.** AUR package, README with a GIF, CI and a release. *Version 1 ends here, only for Arch and derivatives.*
+6. **Debian and Fedora.** Reads the history and the owners of files from apt/dpkg and from dnf/rpm, with the same rules
+   and the same window. Each one has sample logs, a package and a test on a real system in a virtual machine.
 
 ## Done when
 
@@ -153,4 +155,4 @@ Each stage ends with something that works.
 1. Downgrade with confirmation, through snapper or the pacman cache.
 2. Optional explanation by AI, limited to the collected facts.
 3. A warning when a new error appears after an update.
-4. Other distributions.
+4. Distributions other than Arch, Debian, Fedora and derivatives.

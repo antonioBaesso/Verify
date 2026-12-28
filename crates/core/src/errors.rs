@@ -1,5 +1,7 @@
 //! Grouped errors and the decision about what is new.
 
+use std::collections::HashMap;
+
 const DAY: i64 = 24 * 60 * 60;
 /// How long data is kept. An error not seen for longer than this is forgotten.
 pub const RETENTION: i64 = 90 * DAY;
@@ -45,10 +47,15 @@ pub struct ErrorGroup {
     pub count: u64,
 }
 
+/// New errors in one comparison. Each one costs time to look for suspects.
+const MAX_NEW: usize = 1_000;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Comparison {
     /// Newest first.
     pub new: Vec<ErrorGroup>,
+    /// New errors left out, for being over the limit.
+    pub omitted: u64,
     pub known: Vec<ErrorGroup>,
     /// How many days of history exist before the change, if they are few.
     pub short_history_days: Option<i64>,
@@ -59,12 +66,37 @@ pub struct Comparison {
 pub fn compare(mut groups: Vec<ErrorGroup>, change: i64, history_start: i64) -> Comparison {
     groups.sort_by_key(|g| std::cmp::Reverse(g.last_seen));
     let (new, known) = groups.into_iter().partition(|g| g.first_seen >= change);
+    let (new, omitted) = limit(new);
     let before = (change - history_start).max(0);
     Comparison {
         new,
+        omitted,
         known,
         short_history_days: (before < ENOUGH_HISTORY).then_some(before / DAY),
     }
+}
+
+/// Any program can write thousands of different errors. The newest of each unit stay, so a noisy
+/// one does not hide the others.
+fn limit(new: Vec<ErrorGroup>) -> (Vec<ErrorGroup>, u64) {
+    let omitted = new.len().saturating_sub(MAX_NEW);
+    if omitted == 0 {
+        return (new, 0);
+    }
+    let mut units: HashMap<String, usize> = HashMap::new();
+    let mut ranked: Vec<_> = new
+        .into_iter()
+        .map(|group| {
+            let position = units.entry(group.key.unit.clone()).or_default();
+            *position += 1;
+            (*position, group)
+        })
+        .collect();
+    ranked.sort_by_key(|(position, _)| *position);
+    ranked.truncate(MAX_NEW);
+    let mut kept: Vec<_> = ranked.into_iter().map(|(_, group)| group).collect();
+    kept.sort_by_key(|group| std::cmp::Reverse(group.last_seen));
+    (kept, omitted as u64)
 }
 
 #[cfg(test)]
@@ -99,6 +131,17 @@ mod tests {
         assert_eq!(texts, ["after", "at the same time"]);
         assert_eq!(result.known.len(), 1);
         assert_eq!(result.short_history_days, None);
+    }
+
+    #[test]
+    fn a_noisy_unit_does_not_hide_the_others() {
+        let mut quiet = group("quiet", 1, 1);
+        quiet.key.unit = "quiet.service".to_owned();
+        let noisy = (0..5_000).map(|i| group(&i.to_string(), 2, 2 + i));
+        let result = compare(noisy.chain([quiet]).collect(), 0, 0);
+        assert_eq!((result.new.len(), result.omitted), (MAX_NEW, 4_001));
+        assert_eq!(result.new.first().unwrap().key.text, "4999");
+        assert_eq!(result.new.last().unwrap().key.text, "quiet");
     }
 
     #[test]

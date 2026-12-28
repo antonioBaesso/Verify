@@ -1,0 +1,18 @@
+_say() {
+  case "${LC_ALL:-${LC_MESSAGES:-$LANG}}" in
+    pt*) echo "$2" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+post_install() {
+  _say "To collect errors every hour: systemctl --user enable --now verify-collect.timer" \
+    "Para coletar os erros a cada hora: systemctl --user enable --now verify-collect.timer"
+}
+
+pre_remove() {
+  _say "If you turned the timer on, turn it off: systemctl --user disable --now verify-collect.timer" \
+    "Se você ligou o timer, desligue: systemctl --user disable --now verify-collect.timer"
+  _say "To delete the history first: verify data --delete" \
+    "Para apagar o histórico antes: verify data --delete"
+}

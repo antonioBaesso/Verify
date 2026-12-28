@@ -104,7 +104,10 @@ fn warns_about_short_history_and_limited_access() {
     let machine = Machine::new("warns");
     machine.write(
         "boots",
-        &format!(r#"[{{"first_entry":{}}}]"#, days_ago(3) * 1_000_000),
+        &format!(
+            r#"[{{"boot_id":"0","first_entry":{}}}]"#,
+            days_ago(3) * 1_000_000
+        ),
     );
     machine.write(
         "hint",
@@ -127,7 +130,9 @@ fn the_history_is_private_and_can_be_deleted() {
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&machine.database()), 0o600);
     assert_eq!(mode(machine.database().parent().unwrap()), 0o700);
-    assert!(machine.run(&["data"]).contains("Kept for: 90 days"));
+    let data = machine.run(&["data"]);
+    assert!(data.contains("Kept for: 90 days"), "{data}");
+    assert!(data.contains("Starts of the computer: 1"), "{data}");
     assert!(
         machine
             .run(&["data", "--delete"])
@@ -230,7 +235,10 @@ fn a_hole_in_the_journal_moves_the_start_of_the_history() {
     assert!(machine.run(&["data"]).contains(&start(30)));
     // The oldest entry is now newer than the last collection.
     let future = days_ago(-1);
-    machine.write("boots", &format!(r#"[{{"first_entry":{future}000000}}]"#));
+    machine.write(
+        "boots",
+        &format!(r#"[{{"boot_id":"0","first_entry":{future}000000}}]"#),
+    );
     machine.run(&["collect"]);
     assert!(!machine.run(&["data"]).contains(&start(30)));
 }

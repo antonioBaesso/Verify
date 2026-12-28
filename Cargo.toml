@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/collector", "crates/cli"]
+members = ["crates/core", "crates/collector", "crates/cli", "crates/words", "crates/app"]
+# `cargo run` is the terminal command, which does not need GTK.
+default-members = ["crates/cli"]
 
 [workspace.package]
 version = "0.1.0"

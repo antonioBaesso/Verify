@@ -1,0 +1,16 @@
+[package]
+name = "verify-app"
+description = "Window with the errors, the history and the local data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
+verify-collector = { version = "0.1.0", path = "../collector" }
+verify-core = { version = "0.1.0", path = "../core" }
+verify-words = { version = "0.1.0", path = "../words" }
+
+[lints]
+workspace = true

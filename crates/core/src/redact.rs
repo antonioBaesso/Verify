@@ -120,7 +120,10 @@ fn shorten(text: &str) -> String {
 fn visible(text: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+                | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+                | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
     };
     text.chars()
         .map(|c| if hidden(c) { ' ' } else { c })
@@ -182,14 +185,19 @@ fn replace_word(text: &str, name: &[char], marker: &str) -> String {
     result
 }
 
-/// How many characters of the text the name takes. File and unit names write a space in other ways.
+/// How many characters of the text the name takes. File and unit names write a space in other ways,
+/// and a text cleaned before has one `#` in place of all the digits in a row.
 fn match_name(text: &[char], name: &[char]) -> Option<usize> {
     let mut size = 0;
     for wanted in name {
         size += match (wanted, &text[size..]) {
             (' ', ['\\', 'x', '2', '0', ..]) => 4,
             (' ', ['%', '2', '0', ..]) => 3,
+            (' ', ['\\', 'x', '#', ..]) => 3,
+            (' ', ['%', '#', ..]) => 2,
             (' ', [' ' | '-' | '_' | '.', ..]) => 1,
+            (digit, _) if digit.is_numeric() && size > 0 && text[size - 1] == '#' => 0,
+            (digit, ['#', ..]) if digit.is_numeric() => 1,
             (wanted, [c, ..]) if c.to_lowercase().eq(wanted.to_lowercase()) => 1,
             _ => return None,
         };
@@ -197,9 +205,10 @@ fn match_name(text: &[char], name: &[char]) -> Option<usize> {
     Some(size)
 }
 
-/// Whether a new word may start after `before`. Escapes such as `%2F` and `\x2d` count as symbols.
+/// Whether a new word may start after `before`. Escapes such as `%2F` and `\x2d` count as symbols,
+/// also after their digits became `#`.
 fn ends_word(before: &[char]) -> bool {
-    let escape = |c: &char| c.is_ascii_hexdigit();
+    let escape = |c: &char| c.is_ascii_hexdigit() || *c == '#';
     match before {
         [.., '%', a, b] | [.., '\\', 'x', a, b] if escape(a) && escape(b) => true,
         [.., last] => !last.is_alphanumeric(),
@@ -262,11 +271,30 @@ mod tests {
             "failed app@tty.service."
         );
         assert_eq!(message("file:%2Fhome%2Fana7%2Fx").matches("ana").count(), 0);
+        // Cleaned before the person had this name.
+        let old =
+            Redactor::new(&["bia".to_owned()], "").message("file:%2Fsrv%2Fana7%2Fx \\x2dana7");
+        assert!(old.contains("ana#"));
+        assert_eq!(message(&old).matches("ana").count(), 0, "{old}");
+        let long = Redactor::new(&["bia2024".to_owned()], "");
+        assert_eq!(long.message("by bia#: x"), "by <user>: x");
+        for space in ["\\x20", "%20"] {
+            let old = Redactor::new(&["bia".to_owned()], "");
+            let old = old.message(&format!("mnt-Ana{space}Souza"));
+            assert_eq!(message(&old), "mnt-<user>", "{old}");
+        }
         assert_eq!(message("banana7 stays banana#"), "banana# stays banana#");
     }
 
     #[test]
     fn neutralizes_the_terminal_and_limits_the_size() {
+        // What is copied must be what the person saw.
+        for hidden in ['\u{e0041}', '\u{ad}', '\u{3164}', '\u{fe0f}'] {
+            assert_eq!(
+                message(&format!("disk{hidden} failed")),
+                message("disk failed")
+            );
+        }
         let text = message("a\u{1b}[31mb\u{202e}c\rd");
         assert!(text.chars().all(|c| !c.is_control() && c != '\u{202e}'));
         assert_eq!(message("\n\nfirst\nsecond"), "first");

@@ -8,28 +8,14 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use verify_core::errors::{ErrorGroup, ErrorKey, Origin, RETENTION, Source};
+use verify_core::timeline::Boot;
 
-use crate::{Error, Result};
+use crate::{Result, schema};
 
 /// Limits of groups, so a program that makes up messages can neither fill the disk nor push out
 /// the errors of others.
 const MAX_GROUPS: i64 = 20_000;
 const MAX_GROUPS_PER_UNIT: i64 = 500;
-const SCHEMA: i64 = 2;
-
-const SCHEMA_1: &str = "
-    CREATE TABLE errors(
-        source INTEGER NOT NULL, program TEXT NOT NULL, unit TEXT NOT NULL, text TEXT NOT NULL,
-        first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, count INTEGER NOT NULL,
-        PRIMARY KEY(source, program, unit, text)) WITHOUT ROWID;
-    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-    CREATE INDEX errors_unit ON errors(unit);
-    PRAGMA user_version = 1;";
-/// What failed, to find the package behind the error.
-const SCHEMA_2: &str = "
-    ALTER TABLE errors ADD COLUMN failed_program TEXT NOT NULL DEFAULT '';
-    ALTER TABLE errors ADD COLUMN failed_unit TEXT NOT NULL DEFAULT '';
-    PRAGMA user_version = 2;";
 
 const MESSAGE: i64 = 0;
 const FAILED_UNIT: i64 = 1;
@@ -41,6 +27,8 @@ pub struct Store {
 
 pub struct Summary {
     pub groups: u64,
+    /// Starts of the computer.
+    pub boots: u64,
     /// Since when there is data. `None` if nothing was collected.
     pub history_start: Option<i64>,
     pub last_collection: Option<i64>,
@@ -88,18 +76,9 @@ impl Store {
         connection.pragma_update(None, "secure_delete", "ON")?;
         // The version is read inside the transaction: the timer may be updating the file too.
         let update = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: i64 = update.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version > SCHEMA {
-            return Err(Error::NewerHistory);
-        }
-        if version < 1 {
-            update.execute_batch(SCHEMA_1)?;
-        }
-        if version < 2 {
-            update.execute_batch(SCHEMA_2)?;
-        }
+        schema::update(&update)?;
+        forget(&update, now)?;
         update.commit()?;
-        connection.execute("DELETE FROM errors WHERE last_seen < ?1", [now - RETENTION])?;
         Ok(Self { connection })
     }
 
@@ -151,15 +130,24 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Each start of the computer, with its identifier.
+    pub fn boots(&self) -> Result<Vec<(String, Boot)>> {
+        boots(&self.connection)
+    }
+
     pub fn summary(&self) -> Result<Summary> {
         let groups: i64 = self
             .connection
             .query_row("SELECT count(*) FROM errors", [], |r| r.get(0))?;
+        let boots: i64 = self
+            .connection
+            .query_row("SELECT count(*) FROM boots", [], |r| r.get(0))?;
         let number = |key| -> Result<Option<i64>> {
             Ok(get(&self.connection, key)?.and_then(|value| value.parse().ok()))
         };
         Ok(Summary {
             groups: groups.unsigned_abs(),
+            boots: boots.unsigned_abs(),
             history_start: number("history_start")?,
             last_collection: number("last_collection")?,
             limited: get(&self.connection, "limited")?.as_deref() == Some("1"),
@@ -197,6 +185,21 @@ impl Writer<'_> {
         let sql =
             "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value";
         self.transaction.execute(sql, params![key, value])?;
+        Ok(())
+    }
+
+    pub fn boots(&self) -> Result<Vec<(String, Boot)>> {
+        boots(&self.transaction)
+    }
+
+    pub fn add_boot(&self, id: &str, boot: &Boot) -> Result<()> {
+        self.transaction
+            .prepare_cached(
+                "INSERT INTO boots VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE
+                 SET start = min(start, excluded.start),
+                     kernel = coalesce(nullif(excluded.kernel, ''), kernel)",
+            )?
+            .execute(params![id, boot.start, boot.kernel])?;
         Ok(())
     }
 
@@ -254,11 +257,31 @@ impl Writer<'_> {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         self.set("dropped", &(before + self.dropped).to_string())?;
-        self.transaction
-            .execute("DELETE FROM errors WHERE last_seen < ?1", [now - RETENTION])?;
+        forget(&self.transaction, now)?;
         self.transaction.commit()?;
         Ok(())
     }
+}
+
+fn boots(connection: &Connection) -> Result<Vec<(String, Boot)>> {
+    let mut query = connection.prepare("SELECT id, start, kernel FROM boots")?;
+    let rows = query.query_map([], |row| {
+        let boot = Boot {
+            start: row.get(1)?,
+            kernel: row.get(2)?,
+            cut: false,
+        };
+        Ok((row.get(0)?, boot))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Deletes what is past the time limit.
+fn forget(connection: &Connection, now: i64) -> Result<()> {
+    let limit = [now - RETENTION];
+    connection.execute("DELETE FROM errors WHERE last_seen < ?1", limit)?;
+    connection.execute("DELETE FROM boots WHERE start < ?1", limit)?;
+    Ok(())
 }
 
 fn get(connection: &Connection, key: &str) -> Result<Option<String>> {
@@ -311,13 +334,19 @@ mod tests {
                 1,
             )
             .unwrap();
+        let boot = "INSERT INTO boots VALUES ('a', 1, '7.4.0')";
+        writer.transaction.execute(boot, []).unwrap();
         writer.finish(1).unwrap();
         let summary = store.summary().unwrap();
-        assert_eq!((summary.groups, summary.dropped), (502, 5));
+        assert_eq!(
+            (summary.groups, summary.boots, summary.dropped),
+            (502, 1, 5)
+        );
 
         // Opening is enough to forget what is past the time limit.
         let store = Store::open(&path, RETENTION + 2).unwrap();
-        assert_eq!(store.summary().unwrap().groups, 0);
+        let summary = store.summary().unwrap();
+        assert_eq!((summary.groups, summary.boots), (0, 0));
         assert!(Store::delete(&path).unwrap());
     }
 
@@ -327,7 +356,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("verify.sqlite");
         let old = Connection::open(&path).unwrap();
-        old.execute_batch(SCHEMA_1).unwrap();
+        old.execute_batch(schema::SCHEMA_1).unwrap();
         old.execute("INSERT INTO errors VALUES (0, 'p', 'u', 't', 5, 6, 7)", [])
             .unwrap();
         drop(old);

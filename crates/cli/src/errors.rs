@@ -3,51 +3,17 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use jiff::Timestamp;
-use jiff::civil::{Date, DateTime};
-use jiff::tz::TimeZone;
-use verify_collector::{Collected, Summary};
-use verify_core::errors::{ErrorGroup, ErrorKey, RETENTION, Source};
+use verify_collector::{Analysis, Summary};
+use verify_core::errors::{ErrorGroup, RETENTION};
 use verify_core::suspects::Suspects;
-
-use crate::analysis::Analysis;
-use crate::lang::Lang;
-use crate::{explain, suspects};
-
-/// Accepts the formats of the pacman log and what a person would type.
-pub fn parse_time(text: &str) -> Option<i64> {
-    if let Ok(time) = Timestamp::strptime("%Y-%m-%dT%H:%M:%S%z", text) {
-        return Some(time.as_second());
-    }
-    let local = DateTime::strptime("%Y-%m-%d %H:%M", text)
-        .or_else(|_| {
-            Date::strptime("%Y-%m-%d", text)
-                .map(|date| date.to_datetime(jiff::civil::Time::midnight()))
-        })
-        .ok()?;
-    Some(
-        local
-            .to_zoned_datetime(TimeZone::system())
-            .ok()?
-            .timestamp()
-            .as_second(),
-    )
-}
-
-pub fn show_time(seconds: i64) -> String {
-    match Timestamp::from_second(seconds) {
-        Ok(time) => time
-            .to_zoned_datetime(TimeZone::system())
-            .strftime("%Y-%m-%d %H:%M")
-            .to_string(),
-        Err(_) => "?".to_owned(),
-    }
-}
+use verify_words::errors::{origin, show_time, text, warnings};
+use verify_words::{Lang, suspects};
 
 pub fn print(out: &mut impl Write, lang: Lang, analysis: &Analysis, all: bool) -> io::Result<()> {
     let (new, known) = (&analysis.errors.new, &analysis.errors.known);
     let label = lang.pick("New errors since", "Erros novos desde");
-    writeln!(out, "{label} {}: {}", show_time(analysis.since), new.len())?;
+    let total = new.len() as u64 + analysis.errors.omitted;
+    writeln!(out, "{label} {}: {total}", show_time(analysis.since))?;
     for (index, group) in new.iter().enumerate() {
         print_group(out, lang, group)?;
         if let Ok(all) = &analysis.suspects {
@@ -96,112 +62,10 @@ fn print_suspects(out: &mut impl Write, lang: Lang, found: &Suspects) -> io::Res
             writeln!(out, "        - {reason}")?;
         }
     }
-    if found.others > 0 {
-        writeln!(out, "      {}", suspects::others(lang, found.others))?;
+    if !found.others.is_empty() {
+        writeln!(out, "      {}", suspects::others(lang, found.others.len()))?;
     }
     Ok(())
-}
-
-/// Where the error came from. The unit goes first: systemd sets it, while a program can claim any
-/// name.
-pub fn origin(key: &ErrorKey) -> String {
-    match (key.unit.as_str(), key.program.as_str()) {
-        (unit, "") => unit.to_owned(),
-        ("", program) => program.to_owned(),
-        (unit, program) => format!("{unit} ({program})"),
-    }
-}
-
-pub fn text(lang: Lang, key: &ErrorKey) -> &str {
-    match key.source {
-        Source::FailedUnit => {
-            lang.pick("the unit is in the failed state", "a unidade está em falha")
-        }
-        Source::Unreadable => lang.pick(
-            "the message is too long to read",
-            "a mensagem é grande demais para ler",
-        ),
-        Source::Message => &key.text,
-    }
-}
-
-/// What the person needs to know about the limits of this comparison.
-pub fn warnings(lang: Lang, analysis: &Analysis) -> Vec<String> {
-    let mut found = Vec::new();
-    if let Some(days) = analysis.errors.short_history_days {
-        found.push(match lang {
-            Lang::En => format!(
-                "Warning: there is little history before this date (days: {days}). Some \"new\" errors may be old ones."
-            ),
-            Lang::Pt => format!(
-                "Aviso: há pouco histórico antes dessa data (dias: {days}). Alguns erros \"novos\" podem ser antigos."
-            ),
-        });
-    }
-    if let Err(error) = &analysis.suspects {
-        let label = lang.pick(
-            "Warning: could not look for suspects",
-            "Aviso: não consegui procurar os suspeitos",
-        );
-        found.push(format!("{label}: {}.", explain(lang, error)));
-    }
-    if analysis.unread > 0 {
-        let label = lang.pick(
-            "Answers of systemd or pacman not recognized, so a suspect may be missing",
-            "Respostas do systemd ou do pacman não reconhecidas, então pode faltar um suspeito",
-        );
-        found.push(format!("{label}: {}.", analysis.unread));
-    }
-    found.extend(collection_warnings(
-        lang,
-        &analysis.collected,
-        analysis.dropped,
-    ));
-    if analysis.unknown_lines > 0 {
-        let label = lang.pick(
-            "Pacman log lines not recognized",
-            "Linhas do log do pacman não reconhecidas",
-        );
-        found.push(format!("{label}: {}.", analysis.unknown_lines));
-    }
-    found
-}
-
-/// What the person needs to know about the limits of this collection.
-pub fn collection_warnings(lang: Lang, collected: &Collected, dropped: u64) -> Vec<String> {
-    let mut found = Vec::new();
-    if collected.limited {
-        found.push(lang.pick(
-            "Warning: you can only see your own messages, not the ones from the system. Joining the systemd-journal group gives access.",
-            "Aviso: você só vê as suas próprias mensagens, não as do sistema. Entrar no grupo systemd-journal dá acesso.",
-        ).to_owned());
-    }
-    if collected.stopped_early {
-        found.push(
-            lang.pick(
-                "There are more errors to read. Collect again.",
-                "Há mais erros para ler. Colete de novo.",
-            )
-            .to_owned(),
-        );
-    }
-    for (count, en, pt) in [
-        (
-            collected.unknown_lines,
-            "System records not recognized",
-            "Registros do sistema não reconhecidos",
-        ),
-        (
-            dropped,
-            "Errors not kept so far, because a program wrote too many different ones",
-            "Erros não guardados até hoje, porque um programa gerou erros diferentes demais",
-        ),
-    ] {
-        if count > 0 {
-            found.push(format!("{}: {count}.", lang.pick(en, pt)));
-        }
-    }
-    found
 }
 
 pub fn print_data(
@@ -227,6 +91,10 @@ pub fn print_data(
         (
             lang.pick("Different errors", "Erros diferentes"),
             summary.groups.to_string(),
+        ),
+        (
+            lang.pick("Starts of the computer", "Inicializações do computador"),
+            summary.boots.to_string(),
         ),
         (
             lang.pick("History since", "Histórico desde"),
@@ -261,19 +129,4 @@ pub fn print_data(
             "Para apagar tudo: verify data --delete"
         )
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_date_formats() {
-        assert_eq!(parse_time("1970-01-02T00:00:00+0000"), Some(86_400));
-        assert_eq!(parse_time("1970-01-01T21:00:00-0300"), Some(86_400));
-        assert!(parse_time("2026-12-27").unwrap() < parse_time("2026-12-27 10:30").unwrap());
-        for bad in ["", "yesterday", "2026-13-01", "2026-12-27 25:00"] {
-            assert_eq!(parse_time(bad), None);
-        }
-    }
 }

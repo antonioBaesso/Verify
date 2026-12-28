@@ -2,9 +2,7 @@ mod analysis;
 mod args;
 mod errors;
 mod history;
-mod lang;
 mod report;
-mod suspects;
 
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
@@ -12,9 +10,11 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::ArgMatches;
-use verify_collector::{Collected, Error, Store};
+use verify_collector::{Error, Store};
+use verify_core::redact::Redactor;
 
-use crate::lang::Lang;
+use verify_words::Lang;
+use verify_words::errors::{collection_warnings, explain};
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -78,14 +78,9 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
         }
         Some(("report", args)) => {
             let analysis = analysis::run(lang, args)?;
-            let hidden = |redactor: verify_collector::Result<_>| {
-                redactor.map_err(|error| Failure::Data("getent".to_owned(), error))
-            };
-            let hide = report::Hide {
-                texts: hidden(verify_collector::redactor())?,
-                packages: hidden(verify_collector::package_redactor())?,
-            };
-            let text = report::build(lang, &analysis, &hide);
+            let hide = verify_collector::hide()
+                .map_err(|error| Failure::Data("getent".to_owned(), error))?;
+            let text = verify_words::report::build(lang, &analysis, &hide);
             // What is shown here is exactly what is copied.
             write!(out, "{text}")?;
             out.flush()?;
@@ -95,7 +90,9 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
             }
         }
         Some(("collect", _)) => {
-            let (store, collected) = collect(lang)?;
+            let (mut store, redactor) = open(lang)?;
+            let collected = verify_collector::collect(&mut store, &redactor, now())
+                .map_err(|error| at_store(lang, error))?;
             let summary = store.summary().map_err(|error| at_store(lang, error))?;
             writeln!(
                 out,
@@ -103,7 +100,7 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
                 lang.pick("Errors read", "Erros lidos"),
                 collected.entries
             )?;
-            for warning in errors::collection_warnings(lang, &collected, summary.dropped) {
+            for warning in collection_warnings(lang, &collected, summary.dropped) {
                 writeln!(out, "{warning}")?;
             }
         }
@@ -152,13 +149,12 @@ fn now() -> i64 {
     i64::try_from(time).unwrap_or(i64::MAX)
 }
 
-fn collect(lang: Lang) -> Result<(Store, Collected)> {
+fn open(lang: Lang) -> Result<(Store, Redactor)> {
     let place = |error| at_store(lang, error);
     // First of all: without knowing whose name to hide, nothing is kept.
     let redactor = verify_collector::redactor().map_err(place)?;
-    let mut store = Store::open(&store_path(lang)?, now()).map_err(place)?;
-    let collected = verify_collector::collect(&mut store, &redactor, now()).map_err(place)?;
-    Ok((store, collected))
+    let store = Store::open(&store_path(lang)?, now()).map_err(place)?;
+    Ok((store, redactor))
 }
 
 fn store_path(lang: Lang) -> Result<PathBuf> {
@@ -182,41 +178,4 @@ fn at_store(lang: Lang, error: Error) -> Failure {
         .to_owned(),
         error,
     )
-}
-
-fn explain(lang: Lang, error: &Error) -> String {
-    match (lang, error) {
-        (Lang::En, Error::TooLarge { megabytes }) => {
-            format!("the file is over the {megabytes} MB limit")
-        }
-        (Lang::Pt, Error::TooLarge { megabytes }) => {
-            format!("o arquivo passa do limite de {megabytes} MB")
-        }
-        (Lang::En, Error::NewerHistory) => "it was written by a newer version of Verify".to_owned(),
-        (Lang::Pt, Error::NewerHistory) => {
-            "ele foi gravado por uma versão mais nova do Verify".to_owned()
-        }
-        (Lang::En, Error::NotStarted { name, error }) => format!("could not run {name} ({error})"),
-        (Lang::Pt, Error::NotStarted { name, error }) => {
-            format!("não consegui executar o {name} ({error})")
-        }
-        (Lang::En, Error::Failed { name, message }) => format!("{name} failed: {message}"),
-        (Lang::Pt, Error::Failed { name, message }) => format!("o {name} falhou: {message}"),
-        (Lang::En, Error::Unreadable { name }) => {
-            format!("Verify did not understand the answer of {name}")
-        }
-        (Lang::Pt, Error::Unreadable { name }) => {
-            format!("o Verify não entendeu a resposta do {name}")
-        }
-        (Lang::En, Error::UnknownPerson) => {
-            "the system did not tell your user name, so it could not be hidden".to_owned()
-        }
-        (Lang::Pt, Error::UnknownPerson) => {
-            "o sistema não informou o seu nome de usuário, e sem ele não dá para ocultá-lo"
-                .to_owned()
-        }
-        (Lang::En, Error::Database(error)) => format!("database error: {error}"),
-        (Lang::Pt, Error::Database(error)) => format!("erro no banco de dados: {error}"),
-        (_, Error::Io(error)) => error.to_string(),
-    }
 }

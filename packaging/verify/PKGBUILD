@@ -1,0 +1,52 @@
+# Maintainer: Antonio Baesso
+pkgbase=verify
+pkgname=('verify' 'verify-app')
+pkgver=0.1.0
+pkgrel=1
+arch=('x86_64')
+url='https://github.com/antonioBaesso/Verify'
+license=('MIT')
+makedepends=('cargo' 'gtk4' 'pkgconf' 'sqlite')
+source=("Verify-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP') # fill in with updpkgsums after the release
+
+prepare() {
+  cd "Verify-$pkgver"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "Verify-$pkgver"
+  CARGO_TARGET_DIR=target cargo build --frozen --workspace --release
+}
+
+check() {
+  cd "Verify-$pkgver"
+  CARGO_TARGET_DIR=target cargo test --frozen --workspace
+}
+
+package_verify() {
+  pkgdesc='Crosses pacman updates with the errors that appeared after them'
+  depends=('gcc-libs' 'glibc' 'pacman' 'sqlite' 'systemd')
+  optdepends=('verify-app: window'
+              'wl-clipboard: copy the report on Wayland'
+              'xclip: copy the report on X11')
+  install=verify.install
+  cd "Verify-$pkgver"
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/verify
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" systemd/*
+  sed -i 's|%h/.cargo/bin/|/usr/bin/|' "$pkgdir"/usr/lib/systemd/user/*.service
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md README.pt-BR.md
+}
+
+package_verify-app() {
+  pkgdesc='Window of Verify: new errors, suspects and the timeline of updates'
+  # The timer of the automatic collection comes with verify.
+  depends=('gcc-libs' 'glib2' 'glibc' 'gtk4' 'pacman' 'sqlite' 'systemd' "verify=$pkgver")
+  cd "Verify-$pkgver"
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/verify-app
+  install -Dm644 -t "$pkgdir/usr/share/applications" packaging/verify/io.github.antoniobaesso.Verify.desktop
+  install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" packaging/verify/io.github.antoniobaesso.Verify.svg
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}

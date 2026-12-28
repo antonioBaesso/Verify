@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Verify
+Comment=See what changed and which errors are new
+Comment[pt]=Veja o que mudou e quais erros são novos
+Exec=verify-app
+Icon=io.github.antoniobaesso.Verify
+Categories=System;Monitor;
+Keywords=pacman;journal;update;error;
+Keywords[pt]=pacman;journal;atualização;erro;
+StartupWMClass=io.github.antoniobaesso.Verify

@@ -1,7 +1,7 @@
 # Verify: project rules
 
-App for Arch Linux and its derivatives that crosses pacman updates with new errors in the journal. Rust core, future
-interface in Flutter. `docs/SCOPE.md` rules; the rest is in `docs/ARCHITECTURE.md` and `docs/SECURITY_RULES.md`.
+App for Arch Linux and its derivatives that crosses pacman updates with new errors in the journal. All in Rust, with a
+GTK 4 window. `docs/SCOPE.md` rules; the rest is in `docs/ARCHITECTURE.md` and `docs/SECURITY_RULES.md`.
 
 ## How to work
 1. Do only the stage that was asked for. What the scope leaves for later stays out.

@@ -8,10 +8,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// The window tests use the same machine, but not this program.
+const PROGRAM: Option<&str> = option_env!("CARGO_BIN_EXE_verify");
+
 const JOURNALCTL: &str = r#"#!/bin/sh
 echo "$@" >> "$FAKE/calls"
 case "$*" in
   *--list-boots*) cat "$FAKE/boots" ;;
+  *--grep=*) cat "$FAKE/kernel" ;;
   *--after-cursor=*) [ -e "$FAKE/next" ] && cat "$FAKE/next"; [ ! -e "$FAKE/fail" ] ;;
   *) cat "$FAKE/entries"; cat "$FAKE/hint" >&2 ;;
 esac
@@ -33,6 +37,7 @@ cat > "$FAKE/clipboard"
 "#;
 const SYSTEMCTL: &str = r#"#!/bin/sh
 case "$*" in
+  *is-enabled*) echo enabled ;;
   *--user*list-units*) cat "$FAKE/units" ;;
   *FragmentPath*refused.service*) echo "Unit name is not valid" >&2; exit 1 ;;
   *--system*FragmentPath*) cat "$FAKE/details" ;;
@@ -66,11 +71,15 @@ impl Machine {
         }
         machine.write(
             "boots",
-            &format!(r#"[{{"first_entry":{}}}]"#, days_ago(30) * 1_000_000),
+            &format!(
+                r#"[{{"boot_id":"0","first_entry":{}}}]"#,
+                days_ago(30) * 1_000_000
+            ),
         );
         for (file, text) in [
             ("entries", ""),
             ("hint", ""),
+            ("kernel", r#"{"MESSAGE":"Linux version 7.4.0 (a@b)"}"#),
             ("units", "[]"),
             ("system-units", "[]"),
             ("passwd", "zelda:x:1:1:Zelda Fitz:/x:/bin/sh"),
@@ -102,7 +111,7 @@ impl Machine {
     }
 
     pub fn command(&self, lang: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_verify"));
+        let mut command = Command::new(PROGRAM.expect("only the CLI tests run it"));
         command
             .args(args)
             .env(

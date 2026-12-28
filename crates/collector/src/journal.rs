@@ -115,25 +115,6 @@ pub fn read(
     })
 }
 
-/// When each boot the journal still keeps started, in seconds. The first one may be cut.
-pub fn boots() -> Result<Vec<i64>> {
-    let text = output(
-        "journalctl",
-        &["--list-boots", "--output=json", "--no-pager"],
-    )?;
-    boot_times(&text).ok_or(Error::Unreadable { name: "journalctl" })
-}
-
-/// `None` if the answer makes no sense, an empty list if the journal is empty.
-fn boot_times(json: &str) -> Option<Vec<i64>> {
-    if json.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    let boots: Value = serde_json::from_str(json).ok()?;
-    let time = |boot: &Value| Some(boot["first_entry"].as_i64()? / 1_000_000);
-    boots.as_array()?.iter().map(time).collect()
-}
-
 /// Runs a short program, whatever its exit code.
 pub fn run(name: &'static str, args: &[&str]) -> Result<Output> {
     Command::new(name)
@@ -212,7 +193,7 @@ fn parse(line: &str) -> Option<Entry> {
 }
 
 /// The journal sends text, a list of bytes (outside UTF-8) or a list of repeated values.
-fn text(value: &Value) -> Option<String> {
+pub fn text(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Array(items) if items.first().is_some_and(Value::is_u64) => {
@@ -243,18 +224,6 @@ mod tests {
         assert_eq!(message(r#"["one","two"]"#), some("one"));
         assert_eq!(message("null"), Some(None));
         assert_eq!(message("[999]"), Some(None));
-    }
-
-    #[test]
-    fn an_answer_that_makes_no_sense_is_not_an_empty_journal() {
-        assert_eq!(
-            boot_times(r#"[{"first_entry":9000000},{"first_entry":5000000}]"#),
-            Some(vec![9, 5])
-        );
-        assert_eq!(boot_times("[]"), Some(vec![]));
-        assert_eq!(boot_times(""), Some(vec![]));
-        assert_eq!(boot_times("garbage"), None);
-        assert_eq!(boot_times(r#"[{"x":1}]"#), None);
     }
 
     #[test]

@@ -9,8 +9,8 @@
 App para Linux que cruza as atualizações do sistema com os erros que surgiram depois delas. Ele aponta os principais
 suspeitos, sempre com a evidência.
 
-> Status: etapa 3 de 5. Hoje ele lista o histórico do pacman, separa os erros novos dos antigos, aponta suspeitos e escreve um
-> relatório para compartilhar. Veja o [escopo](docs/SCOPE.pt-BR.md).
+> Status: etapa 4 de 6. Hoje ele lista o histórico do pacman, separa os erros novos dos antigos, aponta suspeitos e escreve um
+> relatório para compartilhar, no terminal e em uma janela. Veja o [escopo](docs/SCOPE.pt-BR.md).
 
 ## Usar
 
@@ -45,12 +45,14 @@ acontece com programas em Flatpak, contêineres e drivers que ficam fora do paco
 
 ## Seus dados
 
-O journal apaga registros antigos, então o Verify guarda o próprio histórico de erros por 90 dias, e só você pode lê-lo.
+O journal apaga registros antigos, então o Verify guarda o próprio histórico de erros e de quando o
+computador iniciou, e com qual kernel, por 90 dias, e só você pode lê-lo.
 Erros iguais viram um só, e apenas a primeira linha é guardada, sem o seu nome, o nome do computador, pastas pessoais,
 e-mails, IPs e outros números. Essa limpeza só reconhece formatos conhecidos: nomes
 de redes Wi-Fi, nomes de outras pessoas e uma senha digitada no lugar errado podem ficar. O Verify também guarda o ponto
-onde parou de ler o journal e, para cada erro, o caminho do programa e a unidade que falhou.
-O caminho de um programa na sua pasta pessoal não é guardado, mas o nome e a mensagem dele são.
+onde parou de ler o journal, o identificador de cada inicialização do computador e, para cada erro, o caminho do programa e a unidade que falhou.
+O caminho de um programa na sua pasta pessoal não é guardado, mas o nome e a mensagem dele são. O que passa dos
+90 dias é apagado na próxima vez que o Verify abre o histórico.
 
 O `verify report` esconde os mesmos dados e mostra tudo antes de você copiar. Nomes e versões de
 pacotes aparecem nele, sem o seu nome de usuário e sem o nome do computador. A exceção é um computador com o nome da
@@ -63,7 +65,8 @@ cargo run -- data --delete   # apaga tudo
 
 ## Coletar a cada hora
 
-É opcional e fica desligado até você ligar. Sem isso, o histórico só cresce quando você roda `verify errors`.
+É opcional e fica desligado até você ligar. Sem isso, o histórico só cresce quando você roda `verify errors` ou
+`verify report`, ou abre a interface.
 
 ```sh
 cargo install --path crates/cli --locked
@@ -73,6 +76,16 @@ systemctl --user enable --now verify-collect.timer
 ```
 
 Para desligar: `systemctl --user disable --now verify-collect.timer`.
+
+## Interface
+
+Tem três páginas: **Erros** (novos e recorrentes, com evidência, suspeitos e o relatório), **Histórico** (pacotes,
+reinicializações, kernels e erros em ordem, por período e pacote) e **Dados locais** (o que é guardado e como apagar).
+O tema segue o sistema, ou você escolhe claro ou escuro. Precisa do GTK 4.12 ou mais novo, e do `pkgconf` para compilar:
+
+```sh
+cargo run --release -p verify-app
+```
 
 ## Desenvolver
 

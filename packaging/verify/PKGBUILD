@@ -8,7 +8,7 @@ url='https://github.com/antonioBaesso/Verify'
 license=('MIT')
 makedepends=('cargo' 'gtk4' 'pkgconf' 'sqlite')
 source=("Verify-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP') # fill in with updpkgsums after the release
+sha256sums=('d6b06bd37de5836ee89a57379e972ffb3c10a522df4eb2d13b3f3370f1ef0f97')
 
 prepare() {
   cd "Verify-$pkgver"

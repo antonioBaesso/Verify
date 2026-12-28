@@ -1,46 +1,37 @@
 //! Reads the pacman log with limits, so an abnormal file cannot exhaust the memory.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use verify_core::pacman::{History, HistoryBuilder};
 
+use crate::lines::{Line, next_line};
+use crate::{Error, Result};
+
 /// A real log grows a few megabytes a year.
 const MAX_LOG: u64 = 64 * 1024 * 1024;
-const MAX_LINE: u64 = 64 * 1024;
 
-pub fn read(path: &Path) -> io::Result<History> {
+pub fn read(path: &Path) -> Result<History> {
     read_from(File::open(path)?, MAX_LOG)
 }
 
-fn read_from(source: impl Read, max: u64) -> io::Result<History> {
+fn read_from(source: impl Read, max: u64) -> Result<History> {
     let mut reader = BufReader::new(source.take(max + 1));
     let mut builder = HistoryBuilder::default();
-    let mut line = Vec::new();
 
-    loop {
-        line.clear();
-        let size = reader
-            .by_ref()
-            .take(MAX_LINE)
-            .read_until(b'\n', &mut line)?;
-        if size == 0 {
-            break;
-        }
-        if size as u64 == MAX_LINE && !line.ends_with(b"\n") {
-            reader.skip_until(b'\n')?;
-            builder.push_unknown();
-        } else {
-            // Package scripts may write bytes outside UTF-8 to the log.
-            builder.push_line(String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']));
+    while let Some(line) = next_line(&mut reader)? {
+        match line {
+            Line::Text(text) => builder.push_line(&text),
+            Line::TooLong => builder.push_unknown(),
         }
     }
 
     // Cutting it silently would hide the most recent changes of all.
     if reader.get_ref().limit() == 0 {
-        let message = format!("the file is over the {} MB limit", max / (1024 * 1024));
-        return Err(io::Error::new(io::ErrorKind::FileTooLarge, message));
+        return Err(Error::TooLarge {
+            megabytes: max / (1024 * 1024),
+        });
     }
     Ok(builder.finish())
 }
@@ -48,6 +39,7 @@ fn read_from(source: impl Read, max: u64) -> io::Result<History> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lines::MAX_LINE;
 
     const INSTALLED: &str = "[2026-01-01T10:00:00-0300] [ALPM] installed a (1-1)\n";
 
@@ -64,7 +56,7 @@ mod tests {
         let size = INSTALLED.len() as u64;
         assert!(read_from(INSTALLED.as_bytes(), size).is_ok());
         let error = read_from(INSTALLED.as_bytes(), size - 1).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+        assert!(matches!(error, Error::TooLarge { .. }));
     }
 
     #[test]

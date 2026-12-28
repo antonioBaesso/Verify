@@ -42,7 +42,44 @@ pub fn command(lang: Lang) -> Command {
                         "Mostra cada pacote, com as versões",
                     ),
                 ))
-                .arg(log(t("Path of the pacman log", "Caminho do log do pacman"))),
+                .arg(log(lang)),
+        )
+        .subcommand(
+            Command::new("errors")
+                .about(t(
+                    "Shows the errors that appeared after the last change",
+                    "Mostra os erros que surgiram depois da última mudança",
+                ))
+                .arg(Arg::new("since").long("since").value_name("DATE").help(t(
+                    "Compares from this date on, as in \"2026-12-27\" or \"2026-12-27 10:30\"",
+                    "Compara a partir desta data, como \"2026-12-27\" ou \"2026-12-27 10:30\"",
+                )))
+                .arg(flag(
+                    "all",
+                    'a',
+                    t(
+                        "Also shows the errors that were already there",
+                        "Mostra também os erros que já existiam",
+                    ),
+                ))
+                .arg(log(lang)),
+        )
+        .subcommand(Command::new("collect").about(t(
+            "Reads new errors and keeps them in the history",
+            "Lê os erros recentes e guarda no histórico",
+        )))
+        .subcommand(
+            Command::new("data")
+                .about(t(
+                    "Shows what Verify keeps about this computer",
+                    "Mostra o que o Verify guarda sobre este computador",
+                ))
+                .arg(
+                    Arg::new("delete")
+                        .long("delete")
+                        .action(ArgAction::SetTrue)
+                        .help(t("Deletes the whole history", "Apaga todo o histórico")),
+                ),
         )
 }
 
@@ -64,13 +101,13 @@ fn flag(name: &'static str, short: char, help: &'static str) -> Arg {
         .help(help)
 }
 
-fn log(help: &'static str) -> Arg {
+fn log(lang: Lang) -> Arg {
     Arg::new("log")
         .long("log")
         .value_name("FILE")
         .default_value("/var/log/pacman.log")
         .value_parser(value_parser!(PathBuf))
-        .help(help)
+        .help(lang.pick("Path of the pacman log", "Caminho do log do pacman"))
 }
 
 #[cfg(test)]

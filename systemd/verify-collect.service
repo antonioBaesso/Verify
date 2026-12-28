@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify: keep the recent errors in the local history
+Documentation=https://github.com/antonioBaesso/Verify
+
+[Service]
+Type=oneshot
+ExecStart=%h/.cargo/bin/verify collect
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=256M
+TimeoutStartSec=2min

@@ -1,144 +1,61 @@
+mod args;
+mod history;
+mod lang;
 mod log_file;
 
+use std::error::Error;
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
-use verify_core::pacman::{Action, Change, History, Transaction};
+use clap::ArgMatches;
 
-/// Meu PC funcionava ontem. O que mudou?
-#[derive(Parser)]
-#[command(name = "verify", version)]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Lista as transações do pacman, da mais recente para a mais antiga
-    Historico(HistoryArgs),
-}
-
-#[derive(Args)]
-struct HistoryArgs {
-    /// Quantas transações mostrar
-    #[arg(short = 'n', long, default_value_t = 10, conflicts_with = "todas")]
-    limite: usize,
-
-    /// Mostra todas as transações
-    #[arg(short, long)]
-    todas: bool,
-
-    /// Mostra cada pacote, com as versões
-    #[arg(short, long)]
-    detalhes: bool,
-
-    /// Caminho do log do pacman
-    #[arg(long, value_name = "ARQUIVO", default_value = "/var/log/pacman.log")]
-    log: PathBuf,
-}
+use crate::lang::Lang;
 
 fn main() -> ExitCode {
-    let Command::Historico(args) = Cli::parse().command;
-
-    let history = match log_file::read(&args.log) {
-        Ok(history) => history,
-        Err(error) => {
-            eprintln!("Não consegui ler {}: {error}", args.log.display());
-            return ExitCode::FAILURE;
-        }
-    };
-
-    match print_history(&history, &args) {
+    let lang = Lang::from_env();
+    let matches = args::command(lang).get_matches();
+    match run(lang, &matches) {
         Ok(()) => ExitCode::SUCCESS,
-        // Quem lia a saída fechou antes, como em `verify historico | head`.
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Não consegui escrever a saída: {error}");
+        Err(message) => {
+            eprintln!("{message}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn print_history(history: &History, args: &HistoryArgs) -> io::Result<()> {
+fn run(lang: Lang, matches: &ArgMatches) -> Result<(), String> {
     let mut out = BufWriter::new(io::stdout().lock());
-    let total = history.transactions.len();
-    let shown = if args.todas {
-        total
-    } else {
-        args.limite.min(total)
-    };
-
-    for transaction in history.transactions.iter().rev().take(shown) {
-        print_transaction(&mut out, transaction, args.detalhes)?;
-    }
-
-    if total == 0 {
-        writeln!(out, "Nenhuma transação encontrada.")?;
-    } else {
-        writeln!(out, "\nMostrando {shown} de {total} transações.")?;
-    }
-    if history.unknown_lines > 0 {
-        writeln!(
-            out,
-            "Linhas do log não reconhecidas: {}.",
-            history.unknown_lines
-        )?;
-    }
-    out.flush()
-}
-
-fn print_transaction(out: &mut impl Write, item: &Transaction, details: bool) -> io::Result<()> {
-    let time: String = item.started_at.replace('T', " ").chars().take(16).collect();
-    let status = if item.completed { "" } else { "  [incompleta]" };
-    writeln!(out, "{time}  {}{status}", summary(&item.changes))?;
-    if details {
-        for change in &item.changes {
-            writeln!(out, "    {}", describe(change))?;
+    let written = match matches.subcommand() {
+        Some(("history", args)) => {
+            let path = args.get_one::<PathBuf>("log").expect("has a default");
+            let log = log_file::read(path).map_err(|error| {
+                cannot(lang, "read", "ler", &path.display().to_string(), &error)
+            })?;
+            let limit = args
+                .get_one::<usize>("limit")
+                .copied()
+                .filter(|_| !args.get_flag("all"));
+            history::print(&mut out, lang, &log, limit, args.get_flag("details"))
         }
-    }
-    Ok(())
-}
-
-fn summary(changes: &[Change]) -> String {
-    let mut counts = [
-        ("atualizados", 0),
-        ("instalados", 0),
-        ("removidos", 0),
-        ("revertidos", 0),
-        ("reinstalados", 0),
-    ];
-    for change in changes {
-        let index = match change.action {
-            Action::Upgraded { .. } => 0,
-            Action::Installed { .. } => 1,
-            Action::Removed { .. } => 2,
-            Action::Downgraded { .. } => 3,
-            Action::Reinstalled { .. } => 4,
-        };
-        counts[index].1 += 1;
-    }
-    let parts: Vec<_> = counts
-        .iter()
-        .filter(|(_, count)| *count > 0)
-        .map(|(label, count)| format!("{label}: {count}"))
-        .collect();
-    if parts.is_empty() {
-        "nenhum pacote alterado".to_owned()
-    } else {
-        parts.join(", ")
+        _ => unreachable!("clap requires a known subcommand"),
+    };
+    match written.and_then(|()| out.flush()) {
+        // Whoever read the output closed it first, as in `verify history | head`.
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(cannot(
+            lang,
+            "write",
+            "escrever",
+            lang.pick("the output", "a saída"),
+            &error,
+        )),
+        _ => Ok(()),
     }
 }
 
-fn describe(change: &Change) -> String {
-    let package = &change.package;
-    match &change.action {
-        Action::Installed { version } => format!("instalado    {package} {version}"),
-        Action::Reinstalled { version } => format!("reinstalado  {package} {version}"),
-        Action::Removed { version } => format!("removido     {package} {version}"),
-        Action::Upgraded { from, to } => format!("atualizado   {package} {from} -> {to}"),
-        Action::Downgraded { from, to } => format!("revertido    {package} {from} -> {to}"),
+fn cannot(lang: Lang, en: &str, pt: &str, what: &str, error: &dyn Error) -> String {
+    match lang {
+        Lang::En => format!("Could not {en} {what}: {error}"),
+        Lang::Pt => format!("Não consegui {pt} {what}: {error}"),
     }
 }

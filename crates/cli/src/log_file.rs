@@ -1,4 +1,4 @@
-//! Lê o log do pacman com limites, para um arquivo anormal não esgotar a memória.
+//! Reads the pacman log with limits, so an abnormal file cannot exhaust the memory.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
@@ -6,7 +6,7 @@ use std::path::Path;
 
 use verify_core::pacman::{History, HistoryBuilder};
 
-/// Um log real cresce poucos megabytes por ano.
+/// A real log grows a few megabytes a year.
 const MAX_LOG: u64 = 64 * 1024 * 1024;
 const MAX_LINE: u64 = 64 * 1024;
 
@@ -32,14 +32,14 @@ fn read_from(source: impl Read, max: u64) -> io::Result<History> {
             reader.skip_until(b'\n')?;
             builder.push_unknown();
         } else {
-            // Scripts de pacotes podem gravar bytes fora do UTF-8 no log.
+            // Package scripts may write bytes outside UTF-8 to the log.
             builder.push_line(String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']));
         }
     }
 
-    // Cortar em silêncio esconderia justamente as mudanças mais recentes.
+    // Cutting it silently would hide the most recent changes of all.
     if reader.get_ref().limit() == 0 {
-        let message = format!("o arquivo passa do limite de {} MB", max / (1024 * 1024));
+        let message = format!("the file is over the {} MB limit", max / (1024 * 1024));
         return Err(io::Error::new(io::ErrorKind::FileTooLarge, message));
     }
     Ok(builder.finish())
@@ -52,7 +52,7 @@ mod tests {
     const INSTALLED: &str = "[2026-01-01T10:00:00-0300] [ALPM] installed a (1-1)\n";
 
     #[test]
-    fn linha_gigante_e_contada_e_a_leitura_continua() {
+    fn a_giant_line_is_counted_and_reading_goes_on() {
         let log = format!("{}\n{INSTALLED}", "x".repeat(3 * MAX_LINE as usize));
         let history = read_from(log.as_bytes(), MAX_LOG).unwrap();
         assert_eq!(history.unknown_lines, 1);
@@ -60,7 +60,7 @@ mod tests {
     }
 
     #[test]
-    fn arquivo_no_limite_passa_e_acima_dele_falha() {
+    fn a_file_at_the_limit_passes_and_above_it_fails() {
         let size = INSTALLED.len() as u64;
         assert!(read_from(INSTALLED.as_bytes(), size).is_ok());
         let error = read_from(INSTALLED.as_bytes(), size - 1).unwrap_err();
@@ -68,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn bytes_fora_do_utf8_nao_interrompem() {
+    fn bytes_outside_utf8_do_not_stop_it() {
         let log = [
             b"[2026-01-01T10:00:00-0300] [ALPM-SCRIPTLET] \xff\r\n",
             INSTALLED.as_bytes(),

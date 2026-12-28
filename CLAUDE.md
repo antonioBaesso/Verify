@@ -1,29 +1,35 @@
-# Verify: regras do projeto
+# Verify: project rules
 
-App para Arch Linux e derivadas que cruza atualizações do pacman com erros novos do journal. Núcleo em Rust, interface
-futura em Flutter. `docs/ESCOPO.md` manda; as regras estão em `docs/ARQUITETURA.md` e `docs/SEGURANCA.md`.
+App for Arch Linux and its derivatives that crosses pacman updates with new errors in the journal. Rust core, future
+interface in Flutter. `docs/SCOPE.md` rules; the rest is in `docs/ARCHITECTURE.md` and `docs/SECURITY_RULES.md`.
 
-## Como trabalhar
-1. Faça só a etapa pedida. O que o escopo deixa para depois não entra.
-2. Busque contexto antes de supor: `python3 scripts/rag.py buscar "termos"`. Para pacman e systemd use `--fonte arch`,
-   com termos em inglês: são os manuais instalados nesta máquina.
-3. Comece pelo teste que prova o critério de aceite.
-4. Rode `./scripts/verify.sh quick`. Antes de fechar uma etapa, `full`.
-5. Peça as revisões que a mudança exige, em paralelo, e corrija o que for confirmado:
+## How to work
+1. Do only the stage that was asked for. What the scope leaves for later stays out.
+2. Look for context before assuming: `python3 scripts/rag.py search "terms"`. For pacman and systemd use
+   `--source arch`: those are the manuals installed on this machine.
+3. Start with the test that proves the acceptance criterion.
+4. Run `./scripts/verify.sh quick`. Before closing a stage, `full`.
+5. Ask for the reviews the change needs, in parallel, and fix what is confirmed:
 
-| Subagent | Quando |
+| Subagent | When |
 |---|---|
-| `testador` | Toda mudança de comportamento |
-| `arquiteto` | Arquivo novo, camada nova ou código movido |
-| `seguranca` | Entrada externa, processo, SQL, permissão, dependência ou unidade do systemd |
-| `protecao-dados` | Coletar, guardar, mostrar ou exportar dados; `fixtures/` |
-| `commitador` | Por último, quando a pessoa pedir o commit |
+| `tester` | Every behavior change |
+| `architect` | New file, new layer or moved code |
+| `security` | Outside input, processes, SQL, permissions, dependencies or systemd units |
+| `data-protection` | Collecting, keeping, showing or exporting data; `fixtures/` |
+| `committer` | Last, when the person asks for the commit |
 
-Mudança só de texto não precisa de revisão.
+A text-only change needs no review.
 
-## Limites
-- O sistema é somente leitura. Não instale pacotes, não ligue serviços e não use `sudo`: peça à pessoa.
-- Não leia o journal real sem necessidade. Não copie dados reais para `fixtures/` sem limpar.
-- Não contorne um hook. Se ele estiver errado, diga qual regra e por quê.
-- Não enfraqueça um teste para ele passar.
-- Código em inglês; textos, testes, docs e commits em português.
+## Language
+- The project is in English: code, comments, tests, documents, commits and pull requests.
+- `README.md` and everything in `docs/` have a Portuguese translation next to them (`X.pt-BR.md`). Change both together;
+  `scripts/check_docs.py` compares their structure.
+- Every text the app shows exists in both languages and follows the system language.
+- Talk to the person in the language they use.
+
+## Limits
+- The system is read only. Do not install packages, turn on services or use `sudo`: ask the person.
+- Do not read the real journal without need. Do not copy real data to `fixtures/` without cleaning it.
+- Do not work around a hook. If it is wrong, say which rule and why.
+- Do not weaken a test to make it pass.

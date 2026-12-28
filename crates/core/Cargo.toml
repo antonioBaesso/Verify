@@ -1,6 +1,6 @@
 [package]
 name = "verify-core"
-description = "Regras puras do Verify, sem acesso ao sistema"
+description = "Verify's pure rules, with no access to the system"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

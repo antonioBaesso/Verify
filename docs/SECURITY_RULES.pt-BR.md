@@ -1,5 +1,7 @@
 # Segurança e proteção de dados
 
+[Read in English](SECURITY_RULES.md)
+
 ## Segurança
 
 O Verify lê dados que outros programas escrevem. Todo log é entrada não confiável.
@@ -25,7 +27,7 @@ Logs podem ter nome de usuário, nome da máquina, IPs, caminhos de arquivos, re
 5. **Nada sai da máquina.** Sem rede, telemetria ou envio automático de erros.
 6. **Ocultar antes de compartilhar.** O relatório troca dados pessoais por marcadores e mostra a prévia. Ocultação
    automática pode falhar, e a tela diz isso.
-7. **Exemplos limpos.** Nada em `fixtures/` identifica pessoa ou máquina. Use `usuario`, `maquina` e `192.0.2.1`.
+7. **Exemplos limpos.** Nada em `fixtures/` identifica pessoa ou máquina. Use `user`, `host` e `192.0.2.1`.
 
 Estes princípios seguem a ideia de necessidade, transparência e segurança da LGPD. Não são um parecer jurídico.
 

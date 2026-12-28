@@ -1,70 +1,70 @@
 #!/usr/bin/env python3
-"""Confere as regras de docs/ARQUITETURA.md que dá para automatizar. Uso: check_arch.py [RAIZ]"""
+"""Checks the rules in docs/ARCHITECTURE.md that can be automated. Usage: check_arch.py [ROOT]"""
 import re, sys, tomllib
 from pathlib import Path
 
-# Quem pode depender de quem, dentro do projeto.
-CAMADAS = {
+# Which layer may depend on which.
+LAYERS = {
     "core": set(),
     "collector": {"core"},
     "cli": {"core", "collector"},
     "service": {"core", "collector"},
 }
-MAX_LINHAS = 400
-REDE = {"reqwest", "hyper", "ureq", "curl", "isahc", "surf", "attohttpc", "minreq", "rustls", "native-tls", "openssl",
-        "tungstenite", "quinn", "axum", "actix-web", "warp"}
+MAX_LINES = 400
+NETWORK = {"reqwest", "hyper", "ureq", "curl", "isahc", "surf", "attohttpc", "minreq", "rustls", "native-tls",
+           "openssl", "tungstenite", "quinn", "axum", "actix-web", "warp"}
 
-MODULOS_IMPUROS = "fs|net|process|env|io|thread|os"
-SO_CORE = [
-    (rf"\bstd::({MODULOS_IMPUROS})\b", "core não acessa o sistema"),
-    (rf"\bstd::\{{[^;]*\b({MODULOS_IMPUROS})\b", "core não acessa o sistema"),
-    (r"\b(println|eprintln|print|eprint|dbg)!", "core não escreve na tela"),
-    (r"\b(SystemTime|Instant)::now\b", "core recebe a hora como parâmetro"),
+IMPURE = "fs|net|process|env|io|thread|os"
+CORE_ONLY = [
+    (rf"\bstd::({IMPURE})\b", "core does not touch the system"),
+    (rf"\bstd::\{{[^;]*\b({IMPURE})\b", "core does not touch the system"),
+    (r"\b(println|eprintln|print|eprint|dbg)!", "core does not print"),
+    (r"\b(SystemTime|Instant)::now\b", "core receives the time as a parameter"),
 ]
-TODOS = [
-    (r"\bstd::(net\b|\{[^;]*\bnet\b)", "a versão 1 não acessa a rede"),
-    (r"\bunsafe\b", "unsafe é proibido"),
-    (r"Command::new\(\s*\"(\S*/)?(sudo|su|doas|pkexec|run0)\"", "o Verify não eleva privilégios"),
-    (r"Command::new\(\s*\"(\S*/)?(sh|bash|zsh|fish|dash)\"", "chame o programa direto, sem shell"),
+EVERYWHERE = [
+    (r"\bstd::(net\b|\{[^;]*\bnet\b)", "version 1 does not use the network"),
+    (r"\bunsafe\b", "unsafe is forbidden"),
+    (r"Command::new\(\s*\"(\S*/)?(sudo|su|doas|pkexec|run0)\"", "Verify never raises its privileges"),
+    (r"Command::new\(\s*\"(\S*/)?(sh|bash|zsh|fish|dash)\"", "run the program directly, without a shell"),
 ]
 
 
-def codigo(texto):
-    """Tira o módulo de testes e os comentários, preservando o número das linhas."""
-    texto = re.split(r"^#\[cfg\(test\)\]\s*\nmod ", texto, maxsplit=1, flags=re.M)[0]
-    return re.sub(r"(?<!:)//.*", "", texto)
+def code_only(text):
+    """Drops the test module and the comments, keeping line numbers."""
+    text = re.split(r"^#\[cfg\(test\)\]\s*\nmod ", text, maxsplit=1, flags=re.M)[0]
+    return re.sub(r"(?<!:)//.*", "", text)
 
 
-def erros(raiz):
-    raiz, achados = Path(raiz), []
-    for manifesto in sorted(raiz.glob("crates/*/Cargo.toml")):
-        camada, pasta = manifesto.parent.name, manifesto.parent
-        if camada not in CAMADAS:
-            achados.append(f"crates/{camada}: camada fora de docs/ARQUITETURA.md")
+def problems(root):
+    root, found = Path(root), []
+    for manifest in sorted(root.glob("crates/*/Cargo.toml")):
+        layer, folder = manifest.parent.name, manifest.parent
+        if layer not in LAYERS:
+            found.append(f"crates/{layer}: layer missing from docs/ARCHITECTURE.md")
             continue
-        dados = tomllib.loads(manifesto.read_text())
-        deps = set(dados.get("dependencies", {})) | set(dados.get("build-dependencies", {}))
-        internas = {d.removeprefix("verify-") for d in deps if d.startswith("verify-")}
-        for extra in sorted(internas - CAMADAS[camada]):
-            achados.append(f"crates/{camada}/Cargo.toml: {camada} não pode depender de {extra}")
-        regras = TODOS + (SO_CORE if camada == "core" else [])
-        for arquivo in sorted((pasta / "src").rglob("*.rs")):
-            nome, bruto = arquivo.relative_to(raiz), arquivo.read_text()
-            if (total := len(bruto.splitlines())) > MAX_LINHAS:
-                achados.append(f"{nome}: {total} linhas (máximo {MAX_LINHAS})")
-            limpo = codigo(bruto)
-            for padrao, motivo in regras:
-                for m in re.finditer(padrao, limpo):
-                    achados.append(f"{nome}:{limpo.count(chr(10), 0, m.start()) + 1}: {motivo}")
-    trava = raiz / "Cargo.lock"
-    if trava.exists():
-        nomes = {p["name"] for p in tomllib.loads(trava.read_text()).get("package", [])}
-        for nome in sorted(nomes & REDE):
-            achados.append(f"Cargo.lock: {nome} acessa a rede, fora da versão 1")
-    return achados
+        data = tomllib.loads(manifest.read_text())
+        deps = set(data.get("dependencies", {})) | set(data.get("build-dependencies", {}))
+        internal = {d.removeprefix("verify-") for d in deps if d.startswith("verify-")}
+        for extra in sorted(internal - LAYERS[layer]):
+            found.append(f"crates/{layer}/Cargo.toml: {layer} may not depend on {extra}")
+        rules = EVERYWHERE + (CORE_ONLY if layer == "core" else [])
+        for file in sorted((folder / "src").rglob("*.rs")):
+            name, raw = file.relative_to(root), file.read_text()
+            if (total := len(raw.splitlines())) > MAX_LINES:
+                found.append(f"{name}: {total} lines (limit is {MAX_LINES})")
+            clean = code_only(raw)
+            for pattern, reason in rules:
+                for m in re.finditer(pattern, clean):
+                    found.append(f"{name}:{clean.count(chr(10), 0, m.start()) + 1}: {reason}")
+    lock = root / "Cargo.lock"
+    if lock.exists():
+        names = {p["name"] for p in tomllib.loads(lock.read_text()).get("package", [])}
+        for name in sorted(names & NETWORK):
+            found.append(f"Cargo.lock: {name} uses the network, which version 1 does not")
+    return found
 
 
 if __name__ == "__main__":
-    lista = erros(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1])
-    print("\n".join(lista) or "arquitetura ok")
-    sys.exit(bool(lista))
+    result = problems(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1])
+    print("\n".join(result) or "architecture ok")
+    sys.exit(bool(result))

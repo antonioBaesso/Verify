@@ -1,3 +1,3 @@
-//! Regras puras do Verify. Nada aqui lê arquivos, processos ou rede.
+//! Verify's pure rules. Nothing here reads files, processes or the network.
 
 pub mod pacman;

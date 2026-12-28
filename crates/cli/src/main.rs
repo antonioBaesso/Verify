@@ -1,10 +1,11 @@
-use std::fs;
+mod log_file;
+
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use verify_core::pacman::{self, Action, Change, History, Transaction};
+use verify_core::pacman::{Action, Change, History, Transaction};
 
 /// Meu PC funcionava ontem. O que mudou?
 #[derive(Parser)]
@@ -42,15 +43,13 @@ struct HistoryArgs {
 fn main() -> ExitCode {
     let Command::Historico(args) = Cli::parse().command;
 
-    let bytes = match fs::read(&args.log) {
-        Ok(bytes) => bytes,
+    let history = match log_file::read(&args.log) {
+        Ok(history) => history,
         Err(error) => {
             eprintln!("Não consegui ler {}: {error}", args.log.display());
             return ExitCode::FAILURE;
         }
     };
-    // Scripts de pacotes podem gravar bytes fora do UTF-8 no log.
-    let history = pacman::parse_log(&String::from_utf8_lossy(&bytes));
 
     match print_history(&history, &args) {
         Ok(()) => ExitCode::SUCCESS,

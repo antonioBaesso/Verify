@@ -42,38 +42,53 @@ enum Event {
     Irrelevant,
 }
 
-/// Lê o texto do log. Linhas desconhecidas são contadas e não interrompem a leitura.
-pub fn parse_log(log: &str) -> History {
-    let mut history = History::default();
-    let mut open: Option<Transaction> = None;
+/// Monta o histórico linha a linha, sem precisar do log inteiro na memória.
+/// Linhas desconhecidas são contadas e não interrompem a leitura.
+#[derive(Default)]
+pub struct HistoryBuilder {
+    history: History,
+    open: Option<Transaction>,
+}
 
-    for line in log.lines().filter(|line| !line.trim().is_empty()) {
+impl HistoryBuilder {
+    pub fn push_line(&mut self, line: &str) {
+        if line.trim().is_empty() {
+            return;
+        }
         let Some((time, event)) = parse_line(line) else {
-            history.unknown_lines += 1;
-            continue;
+            return self.push_unknown();
         };
         match event {
             Event::Started => {
                 // Se a anterior continua aberta, o log não registrou o fim dela.
-                history.transactions.extend(open.replace(begin(time)));
+                let previous = self.open.replace(begin(time));
+                self.history.transactions.extend(previous);
             }
             Event::Changed(change) => {
                 // Sem início registrado (log cortado), a mudança não pode sumir.
-                open.get_or_insert_with(|| begin(time)).changes.push(change);
+                let transaction = self.open.get_or_insert_with(|| begin(time));
+                transaction.changes.push(change);
             }
-            Event::Completed | Event::Failed => match open.take() {
+            Event::Completed | Event::Failed => match self.open.take() {
                 Some(mut transaction) => {
                     transaction.completed = matches!(event, Event::Completed);
-                    history.transactions.push(transaction);
+                    self.history.transactions.push(transaction);
                 }
-                None => history.unknown_lines += 1,
+                None => self.push_unknown(),
             },
             Event::Irrelevant => {}
         }
     }
 
-    history.transactions.extend(open);
-    history
+    /// Conta uma linha que nem chegou a ser lida, por ser grande demais.
+    pub fn push_unknown(&mut self) {
+        self.history.unknown_lines += 1;
+    }
+
+    pub fn finish(mut self) -> History {
+        self.history.transactions.extend(self.open);
+        self.history
+    }
 }
 
 fn begin(time: &str) -> Transaction {
@@ -86,7 +101,7 @@ fn begin(time: &str) -> Transaction {
 
 fn parse_line(line: &str) -> Option<(&str, Event)> {
     let (time, rest) = line.strip_prefix('[')?.split_once("] [")?;
-    if !time.starts_with(|c: char| c.is_ascii_digit()) {
+    if !is_time(time) {
         return None;
     }
     let (source, message) = rest.split_once(']')?;
@@ -96,6 +111,19 @@ fn parse_line(line: &str) -> Option<(&str, Event)> {
         _ => return None,
     };
     Some((time, event))
+}
+
+// Estes textos vão para o terminal. Um log adulterado poderia trazer sequências de controle ou
+// caracteres invisíveis, então só passa o que o pacman realmente escreve.
+fn is_time(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_digit() || "-+:T ".contains(c))
+}
+
+fn is_plain(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_graphic())
 }
 
 fn parse_message(message: &str) -> Option<Event> {
@@ -113,15 +141,24 @@ fn parse_message(message: &str) -> Option<Event> {
 
     let (package, detail) = rest.split_once(" (")?;
     let detail = detail.strip_suffix(')')?;
-    let version = || detail.to_owned();
+    if !is_plain(package) {
+        return None;
+    }
+    let version = || is_plain(detail).then(|| detail.to_owned());
     let versions = || {
         let (from, to) = detail.split_once(" -> ")?;
-        Some((from.to_owned(), to.to_owned()))
+        (is_plain(from) && is_plain(to)).then(|| (from.to_owned(), to.to_owned()))
     };
     let action = match verb {
-        "installed" => Action::Installed { version: version() },
-        "reinstalled" => Action::Reinstalled { version: version() },
-        "removed" => Action::Removed { version: version() },
+        "installed" => Action::Installed {
+            version: version()?,
+        },
+        "reinstalled" => Action::Reinstalled {
+            version: version()?,
+        },
+        "removed" => Action::Removed {
+            version: version()?,
+        },
         "upgraded" => versions().map(|(from, to)| Action::Upgraded { from, to })?,
         "downgraded" => versions().map(|(from, to)| Action::Downgraded { from, to })?,
         _ => return None,
@@ -135,6 +172,12 @@ fn parse_message(message: &str) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_log(log: &str) -> History {
+        let mut builder = HistoryBuilder::default();
+        log.lines().for_each(|line| builder.push_line(line));
+        builder.finish()
+    }
 
     /// Monta um log a partir das mensagens do ALPM.
     fn alpm(messages: &[&str]) -> String {
@@ -262,5 +305,22 @@ mod tests {
     fn aceita_a_data_dos_logs_antigos() {
         let history = parse_log("[2018-03-01 09:15] [ALPM] installed a (1-1)\n");
         assert_eq!(history.transactions[0].started_at, "2018-03-01 09:15");
+    }
+
+    #[test]
+    fn recusa_caracteres_que_enganam_o_terminal() {
+        for ruim in ["a\u{1b}[31m", "a\rb", "a\u{7}", "a\u{202e}b", "a b"] {
+            for mensagem in [
+                format!("installed {ruim} (1-1)"),
+                format!("removed a ({ruim})"),
+                format!("upgraded a (1-1 -> {ruim})"),
+            ] {
+                let history = parse_log(&alpm(&[&mensagem]));
+                assert!(history.transactions.is_empty(), "{mensagem:?}");
+                assert_eq!(history.unknown_lines, 1, "{mensagem:?}");
+            }
+        }
+        let history = parse_log("[2026\u{1b}[2J] [ALPM] installed a (1-1)\n");
+        assert_eq!((history.transactions.len(), history.unknown_lines), (0, 1));
     }
 }

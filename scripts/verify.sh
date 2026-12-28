@@ -28,8 +28,9 @@ passo "lê o log de exemplo" cargo run -q --locked --release -- historico --log 
 if [ -r /var/log/pacman.log ]; then
   confere_log_real() {
     local esperado obtido
-    esperado=$(grep -c '\] \[ALPM\] transaction started$' /var/log/pacman.log)
-    obtido=$(cargo run -q --locked --release -- historico -n 1 | sed -n 's/.* de \([0-9]*\) transações\./\1/p')
+    # Conta pacotes, não transações: um log pode não ter registrado o início da primeira.
+    esperado=$(grep -cE '\] \[ALPM\] (installed|reinstalled|removed|upgraded|downgraded) ' /var/log/pacman.log)
+    obtido=$(cargo run -q --locked --release -- historico --todas --detalhes | grep -c '^    ')
     echo "log: $esperado, Verify: $obtido"
     [ "$esperado" = "$obtido" ]
   }

@@ -67,7 +67,7 @@ continuar com a biblioteca antiga. A contagem começa no boot ou no reinício do
 
 - Reverter pacotes ou restaurar snapshots
 - IA, contas, nuvem ou telemetria
-- apt, dnf e outros gerenciadores
+- Debian e Fedora, que entram na etapa 6, e outros gerenciadores
 - Monitor de CPU/RAM, notificações e widget do Plasma
 
 ## O que foi conferido na máquina de desenvolvimento
@@ -80,7 +80,7 @@ continuar com a biblioteca antiga. A contagem começa no boot ou no reinício do
 | Há 35 linhas de erro no boot atual | Sem agrupar e comparar, a lista vira ruído |
 | Há uma falha real: o autostart do Vesktop | Bom primeiro caso de teste |
 | O sistema usa btrfs, snapper e dois kernels | Reverter é viável numa versão futura |
-| Rust e CMake não estão instalados | São necessários para o núcleo e para compilar Flutter no Linux |
+| O GTK 4 está instalado, e o Rust não | A janela não precisa de outra biblioteca, e o Rust é necessário para compilar |
 
 ## Arquitetura
 
@@ -92,18 +92,17 @@ flowchart LR
     C["Coletor (Rust)<br>timer do usuário"] --> DB[("SQLite<br>histórico local")]
     DB --> N["Núcleo (Rust)<br>regras puras"]
     N --> CLI["CLI"]
-    N --> B["Serviço D-Bus<br>da sessão"]
-    B --> UI["Interface (Flutter)"]
+    N --> UI["Interface (GTK 4)"]
 ```
 
 | Decisão | Por quê |
 |---|---|
-| Rust no núcleo | Binário leve, bom para ler logs grandes, e uma habilidade nova no portfólio |
-| Flutter na interface | Reaproveita a experiência do Kairos |
+| Rust no projeto todo | Binário leve, bom para ler logs grandes, e uma habilidade nova no portfólio |
+| GTK 4 na interface | Existe em toda distribuição comum, com calendário, seleção de texto e suporte a leitor de tela |
+| Sem serviço D-Bus | A janela usa o código Rust direto, e nenhum outro programa pode pedir os dados |
 | Timer do systemd, não um processo sempre aberto | Basta coletar de tempos em tempos, com custo mínimo parado |
 | SQLite próprio | O journal apaga o passado; sem isso não há "antes" para comparar |
 | CLI antes da interface | Prova as regras cedo e já é útil sozinha |
-| D-Bus só na etapa 4 | A CLI não precisa dele |
 
 Estrutura prevista:
 
@@ -112,9 +111,10 @@ Verify/
 ├── crates/
 │   ├── core/       regras puras, sem acesso ao sistema
 │   ├── collector/  pacman, journal, systemd e SQLite
+│   ├── words/      textos nos dois idiomas e o relatório
 │   ├── cli/        comando de terminal
-│   └── service/    D-Bus
-├── app/            interface Flutter
+│   └── app/        janela em GTK 4
+├── packaging/      pacotes do Arch
 ├── fixtures/       logs reais, sem dados pessoais
 └── docs/
 ```
@@ -126,8 +126,10 @@ Cada etapa termina com algo que funciona.
 1. **Histórico.** A CLI lista as transações do `pacman.log`.
 2. **Erros.** Coletor, SQLite, timer e agrupamento de mensagens.
 3. **Suspeitos.** Regras, motivos e relatório. *A CLI já pode ser publicada.*
-4. **Interface.** Serviço D-Bus, linha do tempo, detalhes e tema claro/escuro.
-5. **Lançamento.** Pacote no AUR, README com GIF, CI e release.
+4. **Interface.** Janela com os erros, linha do tempo, detalhes e tema claro/escuro.
+5. **Lançamento.** Pacote no AUR, README com GIF, CI e release. *A versão 1 termina aqui, só para Arch e derivadas.*
+6. **Debian e Fedora.** Lê o histórico e os donos dos arquivos do apt/dpkg e do dnf/rpm, com as mesmas regras e a mesma
+   janela. Cada uma tem logs de exemplo, um pacote e um teste em um sistema real numa máquina virtual.
 
 ## Pronto quando
 
@@ -153,4 +155,4 @@ Cada etapa termina com algo que funciona.
 1. Reverter com confirmação, via snapper ou cache do pacman.
 2. Explicação opcional por IA, limitada aos fatos coletados.
 3. Aviso quando um erro novo surgir após uma atualização.
-4. Outras distribuições.
+4. Distribuições além de Arch, Debian, Fedora e derivadas.

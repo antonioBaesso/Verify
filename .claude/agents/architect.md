@@ -11,7 +11,7 @@ whole project, review `crates/`. Reply in the language of the request.
 2. Run `python3 scripts/check_arch.py`. It only covers the rules marked with ⚙.
 3. Look for what the script cannot see:
    - business rules outside `core`, such as grouping errors or scoring suspects in `cli`;
-   - journal, SQLite or D-Bus formats leaking into `core` types;
+   - journal, SQLite or GTK formats leaking into `core` types;
    - a clock, fixed path or environment variable that a test cannot replace;
    - malformed input that causes a `panic` (`unwrap`, `expect`, indexing) or vanishes without being counted;
    - an abstraction without a second use, or something the scope left for later;

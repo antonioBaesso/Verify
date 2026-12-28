@@ -27,7 +27,7 @@ check() {
 
 package_verify() {
   pkgdesc='Crosses pacman updates with the errors that appeared after them'
-  depends=('gcc-libs' 'glibc' 'pacman' 'sqlite' 'systemd')
+  depends=('libgcc' 'glibc' 'pacman' 'sqlite' 'systemd')
   optdepends=('verify-app: window'
               'wl-clipboard: copy the report on Wayland'
               'xclip: copy the report on X11')
@@ -43,7 +43,7 @@ package_verify() {
 package_verify-app() {
   pkgdesc='Window of Verify: new errors, suspects and the timeline of updates'
   # The timer of the automatic collection comes with verify.
-  depends=('gcc-libs' 'glib2' 'glibc' 'gtk4' 'pacman' 'sqlite' 'systemd' "verify=$pkgver")
+  depends=('libgcc' 'glib2' 'glibc' 'gtk4' 'pacman' 'sqlite' 'systemd' "verify=$pkgver")
   cd "Verify-$pkgver"
   install -Dm755 -t "$pkgdir/usr/bin" target/release/verify-app
   install -Dm644 -t "$pkgdir/usr/share/applications" packaging/verify/io.github.antoniobaesso.Verify.desktop

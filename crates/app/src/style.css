@@ -2,7 +2,7 @@
 window, .page { background: @v_page; color: @v_text; font-family: Inter, "Noto Sans", Cantarell, sans-serif; }
 label { color: inherit; }
 .side { background: @v_side; }
-.bottom { background: @v_side; padding: 7px 16px; }
+.status { background: @v_side; padding: 7px 16px; }
 .logo { background: @v_selected; border-radius: 7px; min-width: 35px; min-height: 35px; }
 .accent { color: @v_accent; }
 .muted { color: @v_muted; }

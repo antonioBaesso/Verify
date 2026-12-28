@@ -471,6 +471,15 @@ impl Window {
     }
 }
 
+/// GTK gives these names to the edges of what scrolls, so a style for them covers the page.
+#[test]
+fn the_style_does_not_paint_the_edges_of_gtk() {
+    let style = include_str!("../src/style.css");
+    for edge in [".top", ".bottom", ".left", ".right"] {
+        assert!(!style.contains(edge), "{edge}");
+    }
+}
+
 #[test]
 fn both_themes_have_enough_contrast() {
     let light = |color: &str| {

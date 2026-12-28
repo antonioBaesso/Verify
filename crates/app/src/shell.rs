@@ -124,7 +124,7 @@ fn themes(lang: Lang, theme: Theme) -> gtk::Box {
 
 fn bottom(lang: Lang) -> gtk::Box {
     let bottom = row(8);
-    bottom.add_css_class("bottom");
+    bottom.add_css_class("status");
     let promise = lang.pick(
         "Read only · No network access",
         "Somente leitura · Sem acesso à rede",

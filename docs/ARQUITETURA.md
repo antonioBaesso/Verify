@@ -1,0 +1,21 @@
+# Arquitetura
+
+O motivo de cada escolha está em [ESCOPO.md](ESCOPO.md). Aqui ficam as regras. As marcadas com ⚙ são conferidas por
+`scripts/check_arch.py`.
+
+| Camada | Faz | Pode depender de |
+|---|---|---|
+| `core` | Regras puras: interpretar, agrupar, comparar, escolher suspeitos | nenhuma |
+| `collector` | Lê pacman, journal e systemd; grava o SQLite | `core` |
+| `cli` | Argumentos e texto no terminal | `core`, `collector` |
+| `service` | D-Bus | `core`, `collector` |
+| `app` | Interface Flutter | só o contrato D-Bus |
+
+1. ⚙ As dependências seguem a tabela.
+2. ⚙ `core` não acessa arquivo, processo, ambiente, rede ou relógio, e não escreve na tela. Recebe texto e hora prontos.
+3. ⚙ Sem rede, sem `unsafe`, sem shell e sem elevar privilégios.
+4. ⚙ Arquivos de `src` têm até 400 linhas.
+5. Regra de negócio fica no `core`. `cli` e `service` só traduzem entrada e saída.
+6. Formato do journal, do SQLite ou do D-Bus não aparece nos tipos do `core`.
+7. Entrada malformada é contada e relatada. Não causa `panic` nem some em silêncio.
+8. Sem abstração antes do segundo uso real.

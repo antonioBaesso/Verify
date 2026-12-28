@@ -9,12 +9,26 @@
 App para Linux que cruza as atualizações do sistema com os erros que surgiram depois delas. Ele aponta os principais
 suspeitos, sempre com a evidência.
 
-> Status: etapa 4 de 6. Hoje ele lista o histórico do pacman, separa os erros novos dos antigos, aponta suspeitos e escreve um
+![Os erros, o relatório, o histórico e o tema claro, com dados fictícios](docs/verify.pt-BR.gif)
+
+> Status: etapa 5 de 6, o lançamento para Arch. Hoje ele lista o histórico do pacman, separa os erros novos dos antigos, aponta suspeitos e escreve um
 > relatório para compartilhar, no terminal e em uma janela. Veja o [escopo](docs/SCOPE.pt-BR.md).
+
+## Instalar
+
+Ainda não há release. A versão 0.1.0 ficará no AUR, em dois pacotes: `verify`, para o terminal, e `verify-app`, a janela.
+Até lá, compile a partir desta pasta. Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd:
+
+```sh
+cargo install --path crates/cli --locked   # o terminal: verify
+cargo install --path crates/app --locked   # a janela: verify-app; precisa do GTK 4.12 ou mais novo e do pkgconf
+```
+
+Os dois vão para `~/.cargo/bin`. Para remover: `cargo uninstall verify-cli verify-app`.
 
 ## Usar
 
-Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd.
+Estes rodam a partir desta pasta, sem instalar. Com ele instalado, use `verify` no lugar de `cargo run --`.
 
 ```sh
 cargo run -- errors              # erros que surgiram depois da última mudança
@@ -42,6 +56,25 @@ Regras fixas, sem IA. Um pacote só é suspeito se tiver ligação com o que fal
 
 Um kernel novo só é suspeito depois que o computador reinicia, mesmo que outros pacotes mudem nesse meio-tempo. Sem ligação, o Verify diz "nenhum suspeito claro". É o que
 acontece com programas em Flatpak, contêineres e drivers que ficam fora do pacote do kernel.
+
+### Testado quebrando coisas
+
+Em 2026-12-28, um Arch em máquina virtual foi quebrado de propósito, de um jeito por vez, e reiniciado. O Verify
+acertou 3 das 7 quebras causadas por um pacote. Nas outras 4 ele não apontou ninguém, e nunca acusou o pacote errado.
+
+| O que foi feito | O que o Verify disse |
+|---|---|
+| Programa: um `nginx` novo que pede uma biblioteca que não existe | **Acertou:** `nginx`, confiança alta |
+| Biblioteca: um `pcre2` novo sem o arquivo de que o `nginx` precisa | **Acertou:** `pcre2`, confiança média |
+| O mesmo `pcre2` dentro de uma atualização de 28 pacotes | **Acertou:** só o `pcre2`, confiança baixa |
+| Biblioteca de que o próprio pacman precisa (`libnghttp3`) | **Errou:** mostra o erro e avisa que não conseguiu consultar o pacman |
+| Módulo do Python removido à força (`python-yaml`) | **Errou:** mostra os erros, "sem suspeito claro" |
+| Kernel novo com um módulo danificado, carregado por um serviço do sistema | **Errou:** mostra o erro, "sem suspeito claro" |
+| O mesmo módulo, carregado só se o hardware pedir | **Errou:** nada foi escrito no journal, então nenhum erro aparece |
+| Erro na configuração do `nginx`, depois de uma atualização do `nano` | **Acertou:** "sem suspeito claro", já que nenhum pacote tem culpa |
+| Nada, só reiniciar | **Acertou:** "sem suspeito claro" para os erros do próprio sistema |
+
+São poucos casos, escolhidos por quem escreveu o programa: mostram como ele se comporta e não são uma taxa de acerto.
 
 ## Seus dados
 
@@ -81,7 +114,7 @@ Para desligar: `systemctl --user disable --now verify-collect.timer`.
 
 Tem três páginas: **Erros** (novos e recorrentes, com evidência, suspeitos e o relatório), **Histórico** (pacotes,
 reinicializações, kernels e erros em ordem, por período e pacote) e **Dados locais** (o que é guardado e como apagar).
-O tema segue o sistema, ou você escolhe claro ou escuro. Precisa do GTK 4.12 ou mais novo, e do `pkgconf` para compilar:
+O tema segue o sistema, ou você escolhe claro ou escuro. Para abrir sem instalar:
 
 ```sh
 cargo run --release -p verify-app
@@ -93,6 +126,7 @@ cargo run --release -p verify-app
 git config core.hooksPath .githooks   # uma vez, depois de clonar
 ./scripts/verify.sh quick             # regras, traduções, formato, clippy e testes
 ./scripts/verify.sh full              # também compila em release e confere o log real
+./scripts/make_gif.sh                 # refaz as imagens desta página
 python3 scripts/rag.py search "journal field unit" --source arch
 ```
 

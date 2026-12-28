@@ -1,6 +1,8 @@
 # Arquitetura
 
-O motivo de cada escolha está em [ESCOPO.md](ESCOPO.md). Aqui ficam as regras. As marcadas com ⚙ são conferidas por
+[Read in English](ARCHITECTURE.md)
+
+O motivo de cada escolha está em [SCOPE.pt-BR.md](SCOPE.pt-BR.md). Aqui ficam as regras. As marcadas com ⚙ são conferidas por
 `scripts/check_arch.py`.
 
 | Camada | Faz | Pode depender de |
@@ -19,3 +21,4 @@ O motivo de cada escolha está em [ESCOPO.md](ESCOPO.md). Aqui ficam as regras. 
 6. Formato do journal, do SQLite ou do D-Bus não aparece nos tipos do `core`.
 7. Entrada malformada é contada e relatada. Não causa `panic` nem some em silêncio.
 8. Sem abstração antes do segundo uso real.
+9. O `core` e o `collector` não têm textos para pessoas: devolvem valores, e quem mostra escolhe o idioma.

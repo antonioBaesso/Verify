@@ -1,5 +1,7 @@
 # Verify: escopo
 
+[Read in English](SCOPE.md)
+
 Escrito em 2026-12-28. Este documento manda: o que não está na versão 1 fica para depois.
 
 ## Problema
@@ -18,6 +20,7 @@ logs a cada quebra.
 2. **Só fatos.** Sem dados suficientes, ele diz "não sei" e explica o que falta.
 3. **Somente leitura.** A versão 1 não altera pacotes, serviços nem snapshots e não pede senha de administrador.
 4. **Tudo local.** Logs contêm dados pessoais. A versão 1 não acessa a rede.
+5. **Dois idiomas.** O app segue o idioma do sistema: português ou inglês.
 
 ## Versão 1
 

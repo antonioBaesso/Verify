@@ -14,7 +14,8 @@
       "Bash(./scripts/verify.sh *)",
       "Bash(python3 scripts/rag.py *)",
       "Bash(python3 scripts/check_arch.py)",
-      "Bash(python3 scripts/check_dados.py *)",
+      "Bash(python3 scripts/check_docs.py)",
+      "Bash(python3 scripts/check_data.py *)",
       "Bash(git status *)",
       "Bash(git diff *)",
       "Bash(git log *)",
@@ -35,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" inicio",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" session-start",
             "timeout": 60
           }
         ]
@@ -46,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" pedido",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" prompt",
             "timeout": 20
           }
         ]
@@ -58,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" bash",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" before-bash",
             "timeout": 10
           }
         ]
@@ -68,7 +69,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" arquivo",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" before-file",
             "timeout": 10
           }
         ]
@@ -80,7 +81,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" depois",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" after-file",
             "timeout": 30
           }
         ]
@@ -91,7 +92,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" parar",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/hook.py\" stop",
             "timeout": 600
           }
         ]

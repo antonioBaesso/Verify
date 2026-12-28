@@ -13,18 +13,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verificar:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Arch de verdade: o teste final compara o Verify com o pacman.log do próprio contêiner.
+    # Real Arch: the last check compares Verify with the container's own pacman.log.
     container: archlinux:base-devel
     steps:
-      - name: Instala as ferramentas
+      - name: Install the tools
         run: pacman -Syu --noconfirm --needed git python rust cargo-audit sqlite
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Permite o git na pasta do projeto
+      - name: Let git use the project folder
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Verifica tudo
+      - name: Verify everything
         run: ./scripts/verify.sh full

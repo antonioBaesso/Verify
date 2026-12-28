@@ -4,6 +4,6 @@
 [2026-07-17T11:35:11-0300] [ALPM] upgraded libnm (1.56.1-1 -> 1.56.1-2)
 [2026-07-17T11:35:12-0300] [ALPM] transaction completed
 [2026-07-17T11:35:12-0300] [ALPM] running '30-update-mime-database.hook'...
-linha que o Verify não conhece
+a line Verify does not know
 [2026-07-17T14:43:42-0300] [ALPM] transaction started
 [2026-07-17T14:43:42-0300] [ALPM] reinstalled curl (8.21.0-1.1)

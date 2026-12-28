@@ -1,6 +1,6 @@
-//! Interpreta o `pacman.log` e agrupa as mudanças por transação.
+//! Reads the `pacman.log` format and groups the changes by transaction.
 
-/// O que aconteceu com um pacote.
+/// What happened to a package.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Installed { version: String },
@@ -18,18 +18,18 @@ pub struct Change {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transaction {
-    /// Data e hora da primeira linha da transação, como está no log.
+    /// Date and time of the first line of the transaction, as written in the log.
     pub started_at: String,
-    /// Falso se ela falhou, foi interrompida ou o log não mostra o fim.
+    /// False if it failed, was interrupted or the log does not show its end.
     pub completed: bool,
     pub changes: Vec<Change>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct History {
-    /// Na ordem do log, da mais antiga para a mais recente.
+    /// In log order, oldest first.
     pub transactions: Vec<Transaction>,
-    /// Linhas que o Verify não soube interpretar.
+    /// Lines Verify could not understand.
     pub unknown_lines: usize,
 }
 
@@ -38,12 +38,12 @@ enum Event {
     Completed,
     Failed,
     Changed(Change),
-    /// Linha conhecida que não altera o histórico, como hooks e avisos.
+    /// A known line that does not change the history, such as hooks and warnings.
     Irrelevant,
 }
 
-/// Monta o histórico linha a linha, sem precisar do log inteiro na memória.
-/// Linhas desconhecidas são contadas e não interrompem a leitura.
+/// Builds the history line by line, without the whole log in memory.
+/// Unknown lines are counted and do not stop the reading.
 #[derive(Default)]
 pub struct HistoryBuilder {
     history: History,
@@ -60,12 +60,12 @@ impl HistoryBuilder {
         };
         match event {
             Event::Started => {
-                // Se a anterior continua aberta, o log não registrou o fim dela.
+                // If the previous one is still open, the log did not record its end.
                 let previous = self.open.replace(begin(time));
                 self.history.transactions.extend(previous);
             }
             Event::Changed(change) => {
-                // Sem início registrado (log cortado), a mudança não pode sumir.
+                // Without a recorded start (a cut log), the change must not vanish.
                 let transaction = self.open.get_or_insert_with(|| begin(time));
                 transaction.changes.push(change);
             }
@@ -80,7 +80,7 @@ impl HistoryBuilder {
         }
     }
 
-    /// Conta uma linha que nem chegou a ser lida, por ser grande demais.
+    /// Counts a line that was not even read, for being too long.
     pub fn push_unknown(&mut self) {
         self.history.unknown_lines += 1;
     }
@@ -113,8 +113,8 @@ fn parse_line(line: &str) -> Option<(&str, Event)> {
     Some((time, event))
 }
 
-// Estes textos vão para o terminal. Um log adulterado poderia trazer sequências de controle ou
-// caracteres invisíveis, então só passa o que o pacman realmente escreve.
+// These texts go to the terminal. A tampered log could carry control sequences or invisible
+// characters, so only what pacman really writes gets through.
 fn is_time(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_digit())
         && text
@@ -179,7 +179,7 @@ mod tests {
         builder.finish()
     }
 
-    /// Monta um log a partir das mensagens do ALPM.
+    /// Builds a log from ALPM messages.
     fn alpm(messages: &[&str]) -> String {
         messages
             .iter()
@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn le_cada_tipo_de_mudanca() {
+    fn reads_every_kind_of_change() {
         let history = parse_log(&alpm(&[
             "transaction started",
             "installed a (1.0-1)",
@@ -247,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn falha_interrupcao_e_fim_ausente_ficam_incompletos() {
+    fn failure_interruption_and_missing_end_are_incomplete() {
         let history = parse_log(&alpm(&[
             "transaction started",
             "transaction failed",
@@ -266,21 +266,21 @@ mod tests {
     }
 
     #[test]
-    fn mudanca_sem_inicio_nao_se_perde() {
+    fn a_change_without_a_start_is_not_lost() {
         let history = parse_log(&alpm(&["installed a (1-1)", "transaction completed"]));
         assert_eq!(history.transactions.len(), 1);
         assert_eq!(history.transactions[0].changes.len(), 1);
     }
 
     #[test]
-    fn linha_desconhecida_e_contada_sem_parar_a_leitura() {
+    fn an_unknown_line_is_counted_and_reading_goes_on() {
         let log = format!(
-            "texto solto\n[\n[x] [ALPM] installed a (1-1)\n{}",
+            "loose text\n[\n[x] [ALPM] installed a (1-1)\n{}",
             alpm(&[
                 "transaction completed",
                 "transaction started",
                 "teleported a (1-1)",
-                "upgraded b (sem seta)",
+                "upgraded b (no arrow)",
                 "installed c (1-1)",
                 "transaction completed",
             ])
@@ -292,32 +292,32 @@ mod tests {
     }
 
     #[test]
-    fn hooks_avisos_e_scriptlets_nao_contam_como_desconhecidos() {
+    fn hooks_warnings_and_scriptlets_are_known() {
         let log = "[2026-12-27T17:30:45-0300] [PACMAN] Running 'pacman -Syu'\n\
                    [2026-12-27T17:30:45-0300] [ALPM] running 'x.hook'...\n\
-                   [2026-12-27T17:30:45-0300] [ALPM] warning: algo (x)\n\
+                   [2026-12-27T17:30:45-0300] [ALPM] warning: something (x)\n\
                    [2026-12-27T17:30:45-0300] [ALPM-SCRIPTLET] ==> root: 296\n\
                    [2026-12-27T17:30:45-0300] [ALPM-SCRIPTLET] \n";
         assert_eq!(parse_log(log), History::default());
     }
 
     #[test]
-    fn aceita_a_data_dos_logs_antigos() {
+    fn accepts_the_date_of_old_logs() {
         let history = parse_log("[2018-03-01 09:15] [ALPM] installed a (1-1)\n");
         assert_eq!(history.transactions[0].started_at, "2018-03-01 09:15");
     }
 
     #[test]
-    fn recusa_caracteres_que_enganam_o_terminal() {
-        for ruim in ["a\u{1b}[31m", "a\rb", "a\u{7}", "a\u{202e}b", "a b"] {
-            for mensagem in [
-                format!("installed {ruim} (1-1)"),
-                format!("removed a ({ruim})"),
-                format!("upgraded a (1-1 -> {ruim})"),
+    fn refuses_characters_that_fool_the_terminal() {
+        for bad in ["a\u{1b}[31m", "a\rb", "a\u{7}", "a\u{202e}b", "a b"] {
+            for message in [
+                format!("installed {bad} (1-1)"),
+                format!("removed a ({bad})"),
+                format!("upgraded a (1-1 -> {bad})"),
             ] {
-                let history = parse_log(&alpm(&[&mensagem]));
-                assert!(history.transactions.is_empty(), "{mensagem:?}");
-                assert_eq!(history.unknown_lines, 1, "{mensagem:?}");
+                let history = parse_log(&alpm(&[&message]));
+                assert!(history.transactions.is_empty(), "{message:?}");
+                assert_eq!(history.unknown_lines, 1, "{message:?}");
             }
         }
         let history = parse_log("[2026\u{1b}[2J] [ALPM] installed a (1-1)\n");

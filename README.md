@@ -1,6 +1,6 @@
 # Verify
 
-[![CI](https://github.com/antonioBaesso/verify/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/antonioBaesso/verify/actions/workflows/ci.yml)
+[![CI](https://github.com/antonioBaesso/Verify/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/antonioBaesso/Verify/actions/workflows/ci.yml)
 
 **Meu PC funcionava ontem. O que mudou?**
 

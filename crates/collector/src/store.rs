@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use verify_core::errors::{ErrorGroup, ErrorKey, RETENTION, Source};
+use verify_core::errors::{ErrorGroup, ErrorKey, Origin, RETENTION, Source};
 
 use crate::{Error, Result};
 
@@ -15,7 +15,21 @@ use crate::{Error, Result};
 /// the errors of others.
 const MAX_GROUPS: i64 = 20_000;
 const MAX_GROUPS_PER_UNIT: i64 = 500;
-const SCHEMA: i64 = 1;
+const SCHEMA: i64 = 2;
+
+const SCHEMA_1: &str = "
+    CREATE TABLE errors(
+        source INTEGER NOT NULL, program TEXT NOT NULL, unit TEXT NOT NULL, text TEXT NOT NULL,
+        first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, count INTEGER NOT NULL,
+        PRIMARY KEY(source, program, unit, text)) WITHOUT ROWID;
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+    CREATE INDEX errors_unit ON errors(unit);
+    PRAGMA user_version = 1;";
+/// What failed, to find the package behind the error.
+const SCHEMA_2: &str = "
+    ALTER TABLE errors ADD COLUMN failed_program TEXT NOT NULL DEFAULT '';
+    ALTER TABLE errors ADD COLUMN failed_unit TEXT NOT NULL DEFAULT '';
+    PRAGMA user_version = 2;";
 
 const MESSAGE: i64 = 0;
 const FAILED_UNIT: i64 = 1;
@@ -68,25 +82,23 @@ impl Store {
         file.set_permissions(Permissions::from_mode(0o600))?;
         drop(file);
 
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(10))?;
         // What is deleted really leaves the file.
         connection.pragma_update(None, "secure_delete", "ON")?;
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        // The version is read inside the transaction: the timer may be updating the file too.
+        let update = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = update.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version > SCHEMA {
             return Err(Error::NewerHistory);
         }
-        connection.execute_batch(
-            "BEGIN IMMEDIATE;
-             CREATE TABLE IF NOT EXISTS errors(
-                 source INTEGER NOT NULL, program TEXT NOT NULL, unit TEXT NOT NULL, text TEXT NOT NULL,
-                 first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, count INTEGER NOT NULL,
-                 PRIMARY KEY(source, program, unit, text)) WITHOUT ROWID;
-             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
-             CREATE INDEX IF NOT EXISTS errors_unit ON errors(unit);
-             PRAGMA user_version = 1;
-             COMMIT;",
-        )?;
+        if version < 1 {
+            update.execute_batch(SCHEMA_1)?;
+        }
+        if version < 2 {
+            update.execute_batch(SCHEMA_2)?;
+        }
+        update.commit()?;
         connection.execute("DELETE FROM errors WHERE last_seen < ?1", [now - RETENTION])?;
         Ok(Self { connection })
     }
@@ -111,7 +123,8 @@ impl Store {
     }
 
     pub fn groups(&self) -> Result<Vec<ErrorGroup>> {
-        let sql = "SELECT source, program, unit, text, first_seen, last_seen, count FROM errors";
+        let sql = "SELECT source, program, unit, text, first_seen, last_seen, count,
+                 failed_program, failed_unit FROM errors";
         let mut query = self.connection.prepare(sql)?;
         let rows = query.query_map([], |row| {
             let source = match row.get(0)? {
@@ -125,6 +138,10 @@ impl Store {
                     program: row.get(1)?,
                     unit: row.get(2)?,
                     text: row.get(3)?,
+                },
+                origin: Origin {
+                    program: row.get(7)?,
+                    unit: row.get(8)?,
                 },
                 first_seen: row.get(4)?,
                 last_seen: row.get(5)?,
@@ -184,7 +201,7 @@ impl Writer<'_> {
     }
 
     /// Adds an error to its group. A unit that is still failed does not count again.
-    pub fn add(&mut self, key: &ErrorKey, first: i64, last: i64) -> Result<()> {
+    pub fn add(&mut self, key: &ErrorKey, origin: &Origin, first: i64, last: i64) -> Result<()> {
         let source = match key.source {
             Source::Message => MESSAGE,
             Source::FailedUnit => FAILED_UNIT,
@@ -192,9 +209,11 @@ impl Writer<'_> {
         };
         let updated = self.transaction.prepare_cached(
             "UPDATE errors SET first_seen = min(first_seen, ?5), last_seen = max(last_seen, ?6),
-                 count = count + (source <> 1 OR ?5 > last_seen)
+                 count = count + (source <> 1 OR ?5 > last_seen),
+                 failed_program = coalesce(nullif(?7, ''), failed_program),
+                 failed_unit = coalesce(nullif(?8, ''), failed_unit)
              WHERE source = ?1 AND program = ?2 AND unit = ?3 AND text = ?4",
-        )?.execute(params![source, key.program, key.unit, key.text, first, last])?;
+        )?.execute(params![source, key.program, key.unit, key.text, first, last, origin.program, origin.unit])?;
         if updated > 0 {
             return Ok(());
         }
@@ -204,14 +223,16 @@ impl Writer<'_> {
             return Ok(());
         }
         self.transaction
-            .prepare_cached("INSERT INTO errors VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)")?
+            .prepare_cached("INSERT INTO errors VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8)")?
             .execute(params![
                 source,
                 key.program,
                 key.unit,
                 key.text,
                 first,
-                last
+                last,
+                origin.program,
+                origin.unit
             ])?;
         self.groups += 1;
         Ok(())
@@ -261,16 +282,23 @@ mod tests {
             unit: unit.to_owned(),
             text,
         };
+        let none = Origin::default();
         let mut store = Store::open(&path, 0).unwrap();
         let mut writer = store.begin().unwrap();
         for i in 0..MAX_GROUPS_PER_UNIT + 5 {
             writer
-                .add(&key(Source::Message, "noisy.service", i.to_string()), 1, 1)
+                .add(
+                    &key(Source::Message, "noisy.service", i.to_string()),
+                    &none,
+                    1,
+                    1,
+                )
                 .unwrap();
         }
         writer
             .add(
                 &key(Source::Message, "quiet.service", "real".to_owned()),
+                &none,
                 1,
                 1,
             )
@@ -278,6 +306,7 @@ mod tests {
         writer
             .add(
                 &key(Source::FailedUnit, "noisy.service", String::new()),
+                &none,
                 1,
                 1,
             )
@@ -289,6 +318,36 @@ mod tests {
         // Opening is enough to forget what is past the time limit.
         let store = Store::open(&path, RETENTION + 2).unwrap();
         assert_eq!(store.summary().unwrap().groups, 0);
+        assert!(Store::delete(&path).unwrap());
+    }
+
+    #[test]
+    fn a_history_from_the_first_version_is_kept() {
+        let folder = std::env::temp_dir().join(format!("verify-schema-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("verify.sqlite");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(SCHEMA_1).unwrap();
+        old.execute("INSERT INTO errors VALUES (0, 'p', 'u', 't', 5, 6, 7)", [])
+            .unwrap();
+        drop(old);
+
+        let mut store = Store::open(&path, 0).unwrap();
+        let old = store.groups().unwrap().remove(0);
+        assert_eq!((old.first_seen, old.count), (5, 7));
+        assert_eq!(old.origin, Origin::default());
+
+        // What failed becomes known when the error comes back, and is not forgotten afterwards.
+        let origin = Origin {
+            program: "/usr/bin/p".to_owned(),
+            unit: String::new(),
+        };
+        let mut writer = store.begin().unwrap();
+        writer.add(&old.key, &origin, 8, 8).unwrap();
+        writer.add(&old.key, &Origin::default(), 9, 9).unwrap();
+        writer.finish(9).unwrap();
+        let new = Store::open(&path, 9).unwrap().groups().unwrap().remove(0);
+        assert_eq!((new.origin, new.count), (origin, 9));
         assert!(Store::delete(&path).unwrap());
     }
 }

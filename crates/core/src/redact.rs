@@ -3,8 +3,11 @@
 //! One step serves two goals: equal messages become one, and what is kept does not identify the
 //! person or the machine. It only recognizes known formats.
 
+use crate::values::{mask_ipv4, mask_ipv6, mask_values};
+
 const MAX_CHARS: usize = 300;
 const MAX_NAME: usize = 100;
+const MAX_PATH: usize = 1000;
 /// Longer input is cut before any work, so a crafted text cannot make it slow.
 const MAX_INPUT: usize = 2000;
 const UNIT_KINDS: [&str; 7] = [
@@ -13,6 +16,8 @@ const UNIT_KINDS: [&str; 7] = [
 
 pub struct Redactor {
     names: Vec<(Vec<char>, &'static str)>,
+    /// What each marker stands for: the first name given for it, which is the user name.
+    originals: Vec<(&'static str, String)>,
 }
 
 impl Redactor {
@@ -26,9 +31,15 @@ impl Redactor {
             .filter(|(name, _)| name.chars().count() > 1 && !["root", "localhost"].contains(name))
             .map(|(name, marker)| (name.chars().collect(), marker))
             .collect();
+        let mut originals: Vec<(&'static str, String)> = Vec::new();
+        for (name, marker) in &names {
+            if !originals.iter().any(|(known, _)| known == marker) {
+                originals.push((*marker, name.iter().collect()));
+            }
+        }
         // Longest first: replacing "ana" in "ana souza" would leave the surname behind.
         names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-        Self { names }
+        Self { names, originals }
     }
 
     /// Sums up a message: only its first line with text, without changing values.
@@ -42,12 +53,32 @@ impl Redactor {
         words.join(" ").chars().take(MAX_CHARS).collect()
     }
 
-    /// Cleans the name of a program or unit, keeping the numbers that tell it apart.
-    pub fn name(&self, text: &str) -> String {
+    /// Cleans the path of a file.
+    pub fn path(&self, text: &str) -> String {
+        let clean = mask_email(&self.clean_line(text));
+        clean.chars().take(MAX_PATH).collect()
+    }
+
+    /// Puts the names back, to ask the system about something that was kept without them.
+    pub fn restore(&self, text: &str) -> String {
+        let mut text = text.to_owned();
+        for (marker, name) in &self.originals {
+            text = text.replace(marker, name);
+        }
+        text
+    }
+
+    fn clean_line(&self, text: &str) -> String {
         let visible = visible(&shorten(text));
         // Many spaces could push the rest of the line out of sight.
         let one_line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
-        let clean = mask_ipv4(&self.replace_names(&mask_home(&one_line)));
+        let clean = self.replace_names(&mask_home(&one_line));
+        mask_ipv4(&mask_ipv6(&clean))
+    }
+
+    /// Cleans the name of a program or unit, keeping the numbers that tell it apart.
+    pub fn name(&self, text: &str) -> String {
+        let clean = self.clean_line(text);
         let kind = UNIT_KINDS
             .iter()
             .find(|kind| clean.ends_with(**kind))
@@ -66,7 +97,8 @@ impl Redactor {
         masked.chars().take(MAX_NAME).chain(kind.chars()).collect()
     }
 
-    fn replace_names(&self, text: &str) -> String {
+    /// Hides only the names, for texts such as the version of a package.
+    pub fn replace_names(&self, text: &str) -> String {
         self.names
             .iter()
             .fold(text.to_owned(), |text, (name, marker)| {
@@ -130,145 +162,39 @@ fn mask_email(word: &str) -> String {
     }
 }
 
-/// Four short numbers joined by dots. A version such as `3.14.1` stays.
-fn mask_ipv4(text: &str) -> String {
-    let is_part = |c: char| c.is_ascii_digit() || c == '.';
-    let mut result = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(is_part) {
-        let end = rest[start..]
-            .find(|c| !is_part(c))
-            .map_or(rest.len(), |size| start + size);
-        let run = &rest[start..end];
-        let numbers: Vec<_> = run.trim_matches('.').split('.').collect();
-        result.push_str(&rest[..start]);
-        if numbers.len() == 4 && numbers.iter().all(|n| (1..=3).contains(&n.len())) {
-            result.push_str(&run.replace(run.trim_matches('.'), "#"));
-        } else {
-            result.push_str(run);
-        }
-        rest = &rest[end..];
-    }
-    result + rest
-}
-
-/// Numbers, addresses and hexadecimal identifiers become `#`.
-fn mask_values(text: &str) -> String {
-    let text = mask_uuids(text);
-    // `aa:bb:cc` is an address, while the `add` in `add: failed` is a word.
-    let has_address = text.matches(':').count() >= 2;
-    let mut result = String::new();
-    let mut token = String::new();
-    for c in text.chars().map(Some).chain([None]) {
-        if let Some(c) = c.filter(|c| c.is_alphanumeric()) {
-            token.push(c);
-            continue;
-        }
-        if is_hex_value(&token, has_address) {
-            push_mark(&mut result);
-        } else {
-            for c in token.chars() {
-                if c.is_numeric() {
-                    push_mark(&mut result)
-                } else {
-                    result.push(c)
-                }
-            }
-        }
-        token.clear();
-        result.extend(c);
-    }
-    join_addresses(&result)
-}
-
-/// Addresses of the same kind vary in length: `#:#::#` and `#:#` both become `#`.
-fn join_addresses(text: &str) -> String {
-    let mut result = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(['#', ':']) {
-        let end = rest[start..]
-            .find(|c| c != '#' && c != ':')
-            .map_or(rest.len(), |size| start + size);
-        let run = &rest[start..end];
-        result.push_str(&rest[..start]);
-        if run.contains('#') {
-            // A single colon at the edge is punctuation, as in `code 5:` or `:8080`.
-            let edge = |inner: &str| {
-                if run.len() - inner.len() == 1 {
-                    ":"
-                } else {
-                    ""
-                }
-            };
-            result.push_str(edge(run.trim_start_matches(':')));
-            result.push('#');
-            result.push_str(edge(run.trim_end_matches(':')));
-        } else {
-            result.push_str(run);
-        }
-        rest = &rest[end..];
-    }
-    result + rest
-}
-
-fn is_hex_value(token: &str, has_address: bool) -> bool {
-    let digits = token.strip_prefix("0x").unwrap_or(token);
-    !digits.is_empty()
-        && digits.chars().all(|c| c.is_ascii_hexdigit())
-        && (digits.contains(|c: char| c.is_ascii_digit())
-            || digits.len() >= 8
-            || (has_address && digits.len() <= 4))
-}
-
-fn mask_uuids(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let is_uuid = |part: &[char]| {
-        part.iter().enumerate().all(|(i, c)| match i {
-            8 | 13 | 18 | 23 => *c == '-',
-            _ => c.is_ascii_hexdigit(),
-        })
-    };
-    let mut result = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars.get(i..i + 36).is_some_and(is_uuid) {
-            result.push('#');
-            i += 36;
-        } else {
-            result.push(chars[i]);
-            i += 1;
-        }
-    }
-    result
-}
-
-fn push_mark(text: &mut String) {
-    if !text.ends_with('#') {
-        text.push('#');
-    }
-}
-
 fn replace_word(text: &str, name: &[char], marker: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let same = |(a, b): (&char, &char)| a.to_lowercase().eq(b.to_lowercase());
     let mut result = String::new();
     let mut i = 0;
     while i < chars.len() {
-        let end = i + name.len();
-        let found = chars
-            .get(i..end)
-            .is_some_and(|part| part.iter().zip(name).all(same))
-            && ends_word(&chars[..i])
-            && chars.get(end).is_none_or(|c| !c.is_alphanumeric());
-        if found {
+        let size = match_name(&chars[i..], name).filter(|size| {
+            let next = chars.get(i + size);
+            ends_word(&chars[..i]) && next.is_none_or(|c| !c.is_alphanumeric())
+        });
+        if let Some(size) = size {
             result.push_str(marker);
-            i = end;
+            i += size;
         } else {
             result.push(chars[i]);
             i += 1;
         }
     }
     result
+}
+
+/// How many characters of the text the name takes. File and unit names write a space in other ways.
+fn match_name(text: &[char], name: &[char]) -> Option<usize> {
+    let mut size = 0;
+    for wanted in name {
+        size += match (wanted, &text[size..]) {
+            (' ', ['\\', 'x', '2', '0', ..]) => 4,
+            (' ', ['%', '2', '0', ..]) => 3,
+            (' ', [' ' | '-' | '_' | '.', ..]) => 1,
+            (wanted, [c, ..]) if c.to_lowercase().eq(wanted.to_lowercase()) => 1,
+            _ => return None,
+        };
+    }
+    Some(size)
 }
 
 /// Whether a new word may start after `before`. Escapes such as `%2F` and `\x2d` count as symbols.
@@ -366,11 +292,25 @@ mod tests {
                 "mbsync@<email>.service",
             ),
             ("mnt-192.0.2.1.mount", "mnt-#.mount"),
+            ("tunnel-2001:db8::1.service", "tunnel-#.service"),
+            ("sync[fe80::1]", "sync[#]"),
+            ("std::fmt", "std::fmt"),
+            ("mnt-Ana\\x20Souza.mount", "mnt-<user>.mount"),
+            ("Ana-Souza_x", "<user>_x"),
             ("mnt-x\\x2dana7.mount", "mnt-x\\x2d<user>.mount"),
             ("sshd            (sshd.service)", "sshd (sshd.service)"),
         ] {
             assert_eq!(redactor().name(raw), clean);
         }
+    }
+
+    #[test]
+    fn a_path_can_be_long_and_the_names_come_back() {
+        let path = format!("/usr/lib/{}/ana7-ship9", "a".repeat(200));
+        let clean = redactor().path(&path);
+        assert!(clean.ends_with("/<user>-<host>"));
+        assert_eq!(redactor().restore(&clean), path);
+        assert_eq!(redactor().path("/opt/2001:db8::1/a"), "/opt/#/a");
     }
 
     #[test]

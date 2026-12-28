@@ -1,7 +1,10 @@
+mod analysis;
 mod args;
 mod errors;
 mod history;
 mod lang;
+mod report;
+mod suspects;
 
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
@@ -9,8 +12,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::ArgMatches;
-use verify_collector::{Collected, Error, Store, pacman_log};
-use verify_core::pacman::History;
+use verify_collector::{Collected, Error, Store};
 
 use crate::lang::Lang;
 
@@ -65,29 +67,31 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
             history::print(
                 &mut out,
                 lang,
-                &read_log(args)?,
+                &analysis::read_log(args)?,
                 limit,
                 args.get_flag("details"),
             )?;
         }
         Some(("errors", args)) => {
-            let (change, unknown_lines) = change_time(lang, args)?;
-            let (store, collected) = collect(lang)?;
-            let summary = store.summary().map_err(|error| at_store(lang, error))?;
-            let groups = store.groups().map_err(|error| at_store(lang, error))?;
-            let result = verify_core::errors::compare(
-                groups,
-                change,
-                summary.history_start.unwrap_or(change),
-            );
-            errors::print(&mut out, lang, change, &result, args.get_flag("all"))?;
-            errors::print_warnings(&mut out, lang, &collected, summary.dropped)?;
-            if unknown_lines > 0 {
-                let label = lang.pick(
-                    "Pacman log lines not recognized",
-                    "Linhas do log do pacman não reconhecidas",
-                );
-                writeln!(out, "{label}: {unknown_lines}.")?;
+            let analysis = analysis::run(lang, args)?;
+            errors::print(&mut out, lang, &analysis, args.get_flag("all"))?;
+        }
+        Some(("report", args)) => {
+            let analysis = analysis::run(lang, args)?;
+            let hidden = |redactor: verify_collector::Result<_>| {
+                redactor.map_err(|error| Failure::Data("getent".to_owned(), error))
+            };
+            let hide = report::Hide {
+                texts: hidden(verify_collector::redactor())?,
+                packages: hidden(verify_collector::package_redactor())?,
+            };
+            let text = report::build(lang, &analysis, &hide);
+            // What is shown here is exactly what is copied.
+            write!(out, "{text}")?;
+            out.flush()?;
+            report::print_notice(lang);
+            if args.get_flag("copy") {
+                report::confirm_and_copy(lang, &text)?;
             }
         }
         Some(("collect", _)) => {
@@ -99,7 +103,9 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
                 lang.pick("Errors read", "Erros lidos"),
                 collected.entries
             )?;
-            errors::print_warnings(&mut out, lang, &collected, summary.dropped)?;
+            for warning in errors::collection_warnings(lang, &collected, summary.dropped) {
+                writeln!(out, "{warning}")?;
+            }
         }
         Some(("data", args)) => {
             let path = store_path(lang)?;
@@ -137,42 +143,6 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
         _ => unreachable!("clap requires a known subcommand"),
     }
     Ok(out.flush()?)
-}
-
-fn read_log(args: &ArgMatches) -> Result<History> {
-    let path = args.get_one::<PathBuf>("log").expect("has a default");
-    pacman_log::read(path).map_err(|error| Failure::Data(path.display().to_string(), error))
-}
-
-/// The date given by the person, or the last change made by pacman. Also returns how many lines of
-/// the pacman log were not recognized, since the last change could be one of them.
-fn change_time(lang: Lang, args: &ArgMatches) -> Result<(i64, usize)> {
-    if let Some(text) = args.get_one::<String>("since") {
-        let time = errors::parse_time(text).ok_or_else(|| {
-            Failure::Message(
-                lang.pick(
-                    "Invalid date. Use \"2026-12-27\" or \"2026-12-27 10:30\".",
-                    "Data inválida. Use \"2026-12-27\" ou \"2026-12-27 10:30\".",
-                )
-                .to_owned(),
-            )
-        })?;
-        return Ok((time, 0));
-    }
-    let history = read_log(args)?;
-    let time = history
-        .last_change()
-        .and_then(|change| errors::parse_time(&change.started_at))
-        .ok_or_else(|| {
-            Failure::Message(
-                lang.pick(
-                    "The pacman log shows no change. Use --since.",
-                    "O log do pacman não mostra nenhuma mudança. Use --since.",
-                )
-                .to_owned(),
-            )
-        })?;
-    Ok((time, history.unknown_lines))
 }
 
 fn now() -> i64 {

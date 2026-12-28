@@ -6,10 +6,11 @@
 
 **Meu PC funcionava ontem. O que mudou?**
 
-App para Linux que cruza as atualizações do sistema com os erros que surgiram depois delas. A próxima etapa vai apontar
-os principais suspeitos, sempre com a evidência.
+App para Linux que cruza as atualizações do sistema com os erros que surgiram depois delas. Ele aponta os principais
+suspeitos, sempre com a evidência.
 
-> Status: etapa 2 de 5. Hoje ele lista o histórico do pacman e separa os erros novos dos antigos. Veja o [escopo](docs/SCOPE.pt-BR.md).
+> Status: etapa 3 de 5. Hoje ele lista o histórico do pacman, separa os erros novos dos antigos, aponta suspeitos e escreve um
+> relatório para compartilhar. Veja o [escopo](docs/SCOPE.pt-BR.md).
 
 ## Usar
 
@@ -18,6 +19,8 @@ Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd.
 ```sh
 cargo run -- errors              # erros que surgiram depois da última mudança
 cargo run -- errors --since 2026-12-20 --all
+cargo run -- report              # um resumo em Markdown para compartilhar
+cargo run -- report --copy       # pergunta antes de copiar; precisa do wl-clipboard ou do xclip
 cargo run -- history             # as 10 transações mais recentes
 cargo run -- history --details   # com cada pacote e as versões
 cargo run -- history --all
@@ -25,13 +28,33 @@ cargo run -- history --all
 
 O Verify só lê o sistema. Ele não altera pacotes nem serviços e não acessa a rede. Os textos seguem o idioma do sistema.
 
+## Como um suspeito é escolhido
+
+Regras fixas, sem IA. Um pacote só é suspeito se tiver ligação com o que falhou, e cada erro lista até 3:
+
+| Evidência | Efeito |
+|---|---|
+| O programa, a unidade ou o kernel em uso que falhou pertence ao pacote | Forte |
+| O que falhou depende diretamente do pacote. No empate, vem antes o que menos pacotes usam | Média |
+| O erro surgiu até 1 hora depois de o computador ou o serviço iniciar pela primeira vez com a mudança | Média |
+| O serviço não reiniciou depois da mudança | Diminui a confiança |
+| 20 ou mais pacotes mudaram juntos | Diminui a confiança |
+
+Um kernel novo só é suspeito depois que o computador reinicia, mesmo que outros pacotes mudem nesse meio-tempo. Sem ligação, o Verify diz "nenhum suspeito claro". É o que
+acontece com programas em Flatpak, contêineres e drivers que ficam fora do pacote do kernel.
+
 ## Seus dados
 
 O journal apaga registros antigos, então o Verify guarda o próprio histórico de erros por 90 dias, e só você pode lê-lo.
 Erros iguais viram um só, e apenas a primeira linha é guardada, sem o seu nome, o nome do computador, pastas pessoais,
 e-mails, IPs e outros números. Essa limpeza só reconhece formatos conhecidos: nomes
 de redes Wi-Fi, nomes de outras pessoas e uma senha digitada no lugar errado podem ficar. O Verify também guarda o ponto
-onde parou de ler o journal.
+onde parou de ler o journal e, para cada erro, o caminho do programa e a unidade que falhou.
+O caminho de um programa na sua pasta pessoal não é guardado, mas o nome e a mensagem dele são.
+
+O `verify report` esconde os mesmos dados e mostra tudo antes de você copiar. Nomes e versões de
+pacotes aparecem nele, sem o seu nome de usuário e sem o nome do computador. A exceção é um computador com o nome da
+distribuição, como em `linux-cachyos`. Um gerenciador de área de transferência pode guardar o que você copiar.
 
 ```sh
 cargo run -- data            # onde fica o histórico e o que ele guarda

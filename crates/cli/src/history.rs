@@ -60,7 +60,7 @@ fn print_transaction(
     Ok(())
 }
 
-fn summary(lang: Lang, changes: &[Change]) -> String {
+pub fn summary(lang: Lang, changes: &[Change]) -> String {
     let mut counts = [
         (lang.pick("upgraded", "atualizados"), 0),
         (lang.pick("installed", "instalados"), 0),
@@ -92,7 +92,13 @@ fn summary(lang: Lang, changes: &[Change]) -> String {
 }
 
 fn describe(lang: Lang, change: &Change) -> String {
-    let (verb, versions) = match &change.action {
+    let (verb, versions) = action(lang, &change.action);
+    format!("{verb:<12} {} {versions}", change.package)
+}
+
+/// What happened, in one word, and the versions.
+pub fn action(lang: Lang, action: &Action) -> (&'static str, String) {
+    match action {
         Action::Installed { version } => (lang.pick("installed", "instalado"), version.clone()),
         Action::Reinstalled { version } => {
             (lang.pick("reinstalled", "reinstalado"), version.clone())
@@ -106,6 +112,5 @@ fn describe(lang: Lang, change: &Change) -> String {
             lang.pick("downgraded", "revertido"),
             format!("{from} -> {to}"),
         ),
-    };
-    format!("{verb:<12} {} {versions}", change.package)
+    }
 }

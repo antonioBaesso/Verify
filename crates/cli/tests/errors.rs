@@ -1,115 +1,12 @@
 //! Runs the program against fake `journalctl` and `systemctl`, in a folder of its own.
 
-use std::fs::{self, Permissions};
+mod machine;
+
+use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-const JOURNALCTL: &str = r#"#!/bin/sh
-echo "$@" >> "$FAKE/calls"
-case "$*" in
-  *--list-boots*) cat "$FAKE/boots" ;;
-  *--after-cursor=*) [ -e "$FAKE/next" ] && cat "$FAKE/next"; [ ! -e "$FAKE/fail" ] ;;
-  *) cat "$FAKE/entries"; cat "$FAKE/hint" >&2 ;;
-esac
-"#;
-const GETENT: &str = r#"#!/bin/sh
-cat "$FAKE/passwd"
-"#;
-const SYSTEMCTL: &str = r#"#!/bin/sh
-case "$*" in
-  *--user*list-units*) cat "$FAKE/units" ;;
-  *show*) cat "$FAKE/show" ;;
-  *list-units*) cat "$FAKE/system-units" ;;
-esac
-"#;
-
-struct Machine {
-    root: PathBuf,
-}
-
-impl Machine {
-    /// The journal of this machine starts 30 days ago.
-    fn new(name: &str) -> Self {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("bin")).unwrap();
-        let machine = Self { root };
-        for (program, code) in [
-            ("journalctl", JOURNALCTL),
-            ("systemctl", SYSTEMCTL),
-            ("getent", GETENT),
-        ] {
-            let path = machine.root.join("bin").join(program);
-            fs::write(&path, code).unwrap();
-            fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
-        }
-        machine.write(
-            "boots",
-            &format!(r#"[{{"first_entry":{}}}]"#, days_ago(30) * 1_000_000),
-        );
-        for (file, text) in [
-            ("entries", ""),
-            ("hint", ""),
-            ("units", "[]"),
-            ("system-units", "[]"),
-            ("passwd", "zelda:x:1:1:Zelda Fitz:/x:/bin/sh"),
-            ("show", ""),
-        ] {
-            machine.write(file, text);
-        }
-        machine.write("pacman.log", "[2026-01-20T00:00:00+0000] [ALPM] transaction started\n[2026-01-20T00:00:00+0000] [ALPM] installed a (1-1)\n[2026-01-20T00:00:00+0000] [ALPM] transaction completed\n");
-        machine
-    }
-
-    fn write(&self, file: &str, text: &str) {
-        fs::write(self.root.join(file), text).unwrap();
-    }
-
-    fn read(&self, file: &str) -> String {
-        fs::read_to_string(self.root.join(file)).unwrap()
-    }
-
-    fn database(&self) -> PathBuf {
-        self.root.join("state/verify/verify.sqlite")
-    }
-
-    fn run_in(&self, lang: &str, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_verify"))
-            .args(args)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
-            )
-            .env("FAKE", &self.root)
-            .env("XDG_STATE_HOME", self.root.join("state"))
-            .env("LC_ALL", lang)
-            .env("TZ", "UTC")
-            .output()
-            .unwrap()
-    }
-
-    fn run(&self, args: &[&str]) -> String {
-        let output = self.run_in("C", args);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    fn errors(&self, extra: &[&str]) -> String {
-        let log = self.root.join("pacman.log");
-        self.run(&[&["errors", "--log", log.to_str().unwrap()], extra].concat())
-    }
-}
-
-fn entry(cursor: &str, time: i64, message: &str) -> String {
-    format!(
-        "{{\"__CURSOR\":\"{cursor}\",\"__REALTIME_TIMESTAMP\":\"{time}000000\",\"SYSLOG_IDENTIFIER\":\"app\",\"_SYSTEMD_USER_UNIT\":\"app.service\",\"MESSAGE\":\"{message}\"}}\n"
-    )
-}
+use machine::{Machine, date, days_ago, entry};
 
 #[test]
 fn separates_new_errors_from_old_ones() {
@@ -336,19 +233,4 @@ fn a_hole_in_the_journal_moves_the_start_of_the_history() {
     machine.write("boots", &format!(r#"[{{"first_entry":{future}000000}}]"#));
     machine.run(&["collect"]);
     assert!(!machine.run(&["data"]).contains(&start(30)));
-}
-
-fn days_ago(days: i64) -> i64 {
-    let time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
-    i64::try_from(time.as_secs()).unwrap() - days * 86_400
-}
-
-fn date(seconds: i64) -> String {
-    let output = Command::new("date")
-        .args(["-u", "-d", &format!("@{seconds}"), "+%Y-%m-%d %H:%M"])
-        .output()
-        .unwrap();
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }

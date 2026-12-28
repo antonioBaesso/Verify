@@ -1,7 +1,7 @@
 //! Reads the errors in the journal through the JSON output of `journalctl`.
 
 use std::io::{BufReader, Read};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -9,7 +9,14 @@ use crate::lines::{Line, next_line};
 use crate::{Error, Result};
 
 /// Only the fields in use. The rest of the entry never reaches Verify.
-const FIELDS: &str = "MESSAGE,SYSLOG_IDENTIFIER,_COMM,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT";
+const FIELDS: &str = "MESSAGE,SYSLOG_IDENTIFIER,_COMM,_EXE,_TRANSPORT,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,\
+    UNIT,USER_UNIT,COREDUMP_EXE,COREDUMP_UNIT,COREDUMP_USER_UNIT";
+/// These write about the failures of others.
+const COREDUMP: &str = "/usr/lib/systemd/systemd-coredump";
+const MANAGERS: [&str; 2] = [
+    "/usr/lib/systemd/systemd",
+    "/usr/lib/systemd/systemd-executor",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -17,6 +24,9 @@ pub struct Entry {
     pub time: i64,
     pub program: String,
     pub unit: String,
+    /// The program and the unit that failed, which may not be the ones that wrote the message.
+    pub failed_program: String,
+    pub failed_unit: String,
     /// `None` if the journal did not hand over the text, for being too long.
     pub message: Option<String>,
 }
@@ -105,37 +115,40 @@ pub fn read(
     })
 }
 
-/// The oldest entry the journal still keeps, in seconds.
-pub fn oldest_entry() -> Result<Option<i64>> {
+/// When each boot the journal still keeps started, in seconds. The first one may be cut.
+pub fn boots() -> Result<Vec<i64>> {
     let text = output(
         "journalctl",
         &["--list-boots", "--output=json", "--no-pager"],
     )?;
-    first_entry(&text).ok_or(Error::Unreadable { name: "journalctl" })
+    boot_times(&text).ok_or(Error::Unreadable { name: "journalctl" })
 }
 
-/// `None` if the answer makes no sense, `Some(None)` if the journal is empty.
-fn first_entry(json: &str) -> Option<Option<i64>> {
+/// `None` if the answer makes no sense, an empty list if the journal is empty.
+fn boot_times(json: &str) -> Option<Vec<i64>> {
     if json.trim().is_empty() {
-        return Some(None);
+        return Some(Vec::new());
     }
     let boots: Value = serde_json::from_str(json).ok()?;
-    let times: Option<Vec<i64>> = boots
-        .as_array()?
-        .iter()
-        .map(|boot| boot["first_entry"].as_i64())
-        .collect();
-    Some(times?.into_iter().min().map(|micros| micros / 1_000_000))
+    let time = |boot: &Value| Some(boot["first_entry"].as_i64()? / 1_000_000);
+    boots.as_array()?.iter().map(time).collect()
+}
+
+/// Runs a short program, whatever its exit code.
+pub fn run(name: &'static str, args: &[&str]) -> Result<Output> {
+    Command::new(name)
+        .args(args)
+        .env("LC_ALL", "C")
+        // With it, pacman breaks its answer in columns.
+        .env_remove("COLUMNS")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| Error::NotStarted { name, error })
 }
 
 /// Runs a short program and returns its output.
 pub fn output(name: &'static str, args: &[&str]) -> Result<String> {
-    let result = Command::new(name)
-        .args(args)
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| Error::NotStarted { name, error })?;
+    let result = run(name, args)?;
     if !result.status.success() {
         return Err(failed(name, &String::from_utf8_lossy(&result.stderr)));
     }
@@ -162,11 +175,34 @@ fn parse(line: &str) -> Option<Entry> {
     let data: Value = serde_json::from_str(line).ok()?;
     let micros: i64 = data["__REALTIME_TIMESTAMP"].as_str()?.parse().ok()?;
     let field = |name: &str| text(&data[name]).filter(|text| !text.is_empty());
+    let own = |name: &str| field(name).unwrap_or_default();
+    let (writer, unit, user_unit) = (own("_EXE"), own("_SYSTEMD_UNIT"), own("_SYSTEMD_USER_UNIT"));
+    // Only the journal writes the fields that start with `_`. The others count when these confirm
+    // who sent them. It is not proof: a person can still run a program with other code inside.
+    let (failed_program, failed_unit) = match writer.as_str() {
+        COREDUMP if unit.starts_with("systemd-coredump@") => (
+            own("COREDUMP_EXE"),
+            field("COREDUMP_USER_UNIT").unwrap_or_else(|| own("COREDUMP_UNIT")),
+        ),
+        manager if MANAGERS.contains(&manager) && user_unit == "init.scope" => {
+            (String::new(), own("USER_UNIT"))
+        }
+        manager if MANAGERS.contains(&manager) && unit == "init.scope" => {
+            (String::new(), own("UNIT"))
+        }
+        reporter if reporter == COREDUMP || MANAGERS.contains(&reporter) => Default::default(),
+        _ => (writer, String::new()),
+    };
+    // Any program can call itself the kernel.
+    let kernel = own("_TRANSPORT") == "kernel";
+    let name = |field_name| field(field_name).filter(|name| kernel || name != "kernel");
     Some(Entry {
+        failed_program,
+        failed_unit,
         cursor: data["__CURSOR"].as_str()?.to_owned(),
         time: micros / 1_000_000,
-        program: field("SYSLOG_IDENTIFIER")
-            .or_else(|| field("_COMM"))
+        program: name("SYSLOG_IDENTIFIER")
+            .or_else(|| name("_COMM"))
             .unwrap_or_default(),
         unit: field("_SYSTEMD_USER_UNIT")
             .or_else(|| field("_SYSTEMD_UNIT"))
@@ -212,12 +248,49 @@ mod tests {
     #[test]
     fn an_answer_that_makes_no_sense_is_not_an_empty_journal() {
         assert_eq!(
-            first_entry(r#"[{"first_entry":9000000},{"first_entry":5000000}]"#),
-            Some(Some(5))
+            boot_times(r#"[{"first_entry":9000000},{"first_entry":5000000}]"#),
+            Some(vec![9, 5])
         );
-        assert_eq!(first_entry("[]"), Some(None));
-        assert_eq!(first_entry("garbage"), None);
-        assert_eq!(first_entry(r#"[{"x":1}]"#), None);
+        assert_eq!(boot_times("[]"), Some(vec![]));
+        assert_eq!(boot_times(""), Some(vec![]));
+        assert_eq!(boot_times("garbage"), None);
+        assert_eq!(boot_times(r#"[{"x":1}]"#), None);
+    }
+
+    #[test]
+    fn finds_who_failed_and_not_who_wrote_about_it() {
+        let failed = |fields: &str| {
+            let line = format!(r#"{{"__CURSOR":"c","__REALTIME_TIMESTAMP":"1",{fields}}}"#);
+            let entry = parse(&line).unwrap();
+            (entry.failed_program, entry.failed_unit)
+        };
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        let crash =
+            r#""COREDUMP_EXE":"/usr/bin/a","COREDUMP_UNIT":"b","COREDUMP_USER_UNIT":"a.scope""#;
+        let service = r#""_SYSTEMD_UNIT":"systemd-coredump@1-2.service""#;
+        assert_eq!(
+            failed(&format!(r#""_EXE":"{COREDUMP}",{service},{crash}"#)),
+            pair("/usr/bin/a", "a.scope")
+        );
+        // The same program, run by a person.
+        assert_eq!(
+            failed(&format!(r#""_EXE":"{COREDUMP}",{crash}"#)),
+            pair("", "")
+        );
+        // Any program can write these fields, so they are not enough to accuse another one.
+        assert_eq!(
+            failed(&format!(r#""_EXE":"/usr/bin/liar",{crash}"#)),
+            pair("/usr/bin/liar", "")
+        );
+        assert_eq!(
+            failed(r#""_EXE":"/usr/lib/systemd/systemd","_SYSTEMD_UNIT":"init.scope","UNIT":"b""#),
+            pair("", "b")
+        );
+        assert_eq!(
+            failed(r#""_EXE":"/usr/lib/systemd/systemd","_SYSTEMD_UNIT":"x.scope","UNIT":"b""#),
+            pair("", "")
+        );
+        assert_eq!(failed(r#""_COMM":"x""#), pair("", ""));
     }
 
     #[test]
@@ -242,5 +315,17 @@ mod tests {
             (entry.time, entry.program.as_str(), entry.unit.as_str()),
             (1, "p", "a.service")
         );
+    }
+
+    #[test]
+    fn only_the_kernel_is_called_kernel() {
+        let program = |transport: &str| {
+            let line = format!(
+                r#"{{"__CURSOR":"c","__REALTIME_TIMESTAMP":"1","SYSLOG_IDENTIFIER":"kernel","_COMM":"liar","_TRANSPORT":"{transport}"}}"#
+            );
+            parse(&line).unwrap().program
+        };
+        assert_eq!(program("kernel"), "kernel");
+        assert_eq!(program("syslog"), "liar");
     }
 }

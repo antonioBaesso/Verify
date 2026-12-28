@@ -2,7 +2,7 @@
 name: testador
 description: Roda os testes e tenta quebrar o que mudou. Use depois de toda mudança de comportamento e antes de fechar uma etapa.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: claude-sonnet-5-6
 ---
 Não edite código. Você comprova; quem chamou corrige.
 

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command, value_parser};
 
-use crate::lang::Lang;
+use verify_words::Lang;
 
 pub fn command(lang: Lang) -> Command {
     let t = |en: &'static str, pt: &'static str| lang.pick(en, pt);

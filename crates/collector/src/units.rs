@@ -53,6 +53,20 @@ pub fn details(names: &[String]) -> Result<(HashMap<String, Details>, u64)> {
     Ok((found, refused.len() as u64))
 }
 
+/// If the person turned on the collection every hour. `None` if systemd does not say.
+pub fn timer_enabled() -> Result<Option<bool>> {
+    // It ends with an error if the timer is off, which is normal here.
+    let result = run(
+        "systemctl",
+        &["--user", "is-enabled", "verify-collect.timer"],
+    )?;
+    let answer = String::from_utf8_lossy(&result.stdout);
+    Ok(match answer.trim() {
+        "" => None,
+        answer => Some(answer.starts_with("enabled")),
+    })
+}
+
 /// A single name systemd refuses spoils the whole answer. Then it asks for one at a time.
 fn show(scope: &str, names: &[String], refused: &mut BTreeSet<String>) -> Result<String> {
     let mut args = vec![scope, "show", "--timestamp=unix", DETAILS, "--"];

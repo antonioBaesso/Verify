@@ -97,6 +97,13 @@ class Architecture(unittest.TestCase):
             with self.subTest(code):
                 self.assertTrue(self.problems("collector", code))
 
+    def test_the_window_uses_no_network(self):
+        for code in ["gio::SocketClient::new()", "use gio::{File, NetworkMonitor};"]:
+            with self.subTest(code):
+                self.assertTrue(self.problems("app", code))
+        self.assertEqual(self.problems("app", "gio::spawn_blocking(work)", 'verify-words = "1"'), [])
+        self.assertTrue(self.problems("words", "", 'verify-app = "1"'))
+
 
 class Commit(unittest.TestCase):
     def test_format(self):

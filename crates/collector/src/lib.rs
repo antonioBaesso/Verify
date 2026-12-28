@@ -1,5 +1,7 @@
 //! Reads the system and keeps the history. It only writes to its own database.
 
+mod analysis;
+mod boots;
 mod collect;
 mod identity;
 mod journal;
@@ -7,15 +9,20 @@ mod lines;
 mod origins;
 mod packages;
 pub mod pacman_log;
+mod schema;
 mod store;
 mod units;
 
 use std::{fmt, io};
 
+pub use analysis::{Analysis, analyze};
 pub use collect::{Collected, collect};
-pub use identity::{package_redactor, redactor};
-pub use origins::{Origins, origins};
+use identity::package_redactor;
+pub use identity::{hide, redactor, system_name};
+use origins::origins;
+pub use pacman_log::parse_time;
 pub use store::{Store, Summary, default_path};
+pub use units::timer_enabled;
 
 #[derive(Debug)]
 pub enum Error {

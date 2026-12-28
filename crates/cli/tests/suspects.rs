@@ -56,7 +56,8 @@ fn upgraded(name: &str) -> Machine {
 fn boots(machine: &Machine, times: &[i64]) {
     let boots: Vec<_> = times
         .iter()
-        .map(|time| format!(r#"{{"first_entry":{time}000000}}"#))
+        .enumerate()
+        .map(|(id, time)| format!(r#"{{"boot_id":"{id}","first_entry":{time}000000}}"#))
         .collect();
     machine.write("boots", &format!("[{}]", boots.join(",")));
 }
@@ -367,4 +368,91 @@ fn a_unit_systemd_refuses_does_not_spoil_the_others() {
     let output = machine.errors(&[]);
     assert!(output.contains("the unit that failed belongs"), "{output}");
     assert!(output.contains("a suspect may be missing: 1."), "{output}");
+}
+
+#[test]
+fn a_computer_on_for_months_still_has_a_suspect_for_the_kernel() {
+    let machine = Machine::new("long-uptime");
+    let all = log(120, &["installed linux (1-1)"]) + &log(5, &["installed other (1-1)"]);
+    machine.write("pacman.log", &all);
+    boots(&machine, &[days_ago(100)]);
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    machine.write("owners", &format!("{image} is owned by linux 1-1\n"));
+    let fields = r#""_TRANSPORT":"kernel""#;
+    let boom = entry_with("1", days_ago(1), "boom", fields);
+    machine.write(
+        "entries",
+        &boom
+            .replace("app.service", "")
+            .replace("\"app\"", "\"kernel\""),
+    );
+    let since = date(days_ago(130));
+    let output = machine.errors(&["--since", &since]);
+    assert!(output.contains("linux 1-1 (installed"), "{output}");
+}
+
+/// The journal of a computer that stays on for long loses the start of its only boot.
+#[test]
+fn a_journal_that_lost_its_beginning_creates_no_restart() {
+    let machine = Machine::new("suspects-rotated");
+    let day = machine::date(days_ago(5)).replace(' ', "T");
+    machine.write(
+        "pacman.log",
+        &format!("[{day}:00+0000] [ALPM] transaction started\n[{day}:00+0000] [ALPM] installed a (1-1)\n[{day}:00+0000] [ALPM] transaction completed\n"),
+    );
+    machine.write("owners", "/usr/bin/a is owned by a 1-1\n");
+    let fields = r#"{"_EXE":"/usr/bin/a","#;
+    let error = entry("1", days_ago(4) + 60, "boom").replacen('{', fields, 1);
+    machine.write("entries", &error);
+    let boot = |start| format!(r#"[{{"boot_id":"a1","first_entry":{start}000000}}]"#);
+    machine.write("boots", &boot(days_ago(30)));
+    let before = machine.errors(&[]);
+    assert!(before.contains("belongs to this package"), "{before}");
+    machine.write("boots", &boot(days_ago(4)));
+    machine.write("kernel", "");
+    machine.write("entries", "");
+    let after = machine.errors(&[]);
+    assert!(after.contains("medium confidence"), "{after}");
+    assert!(!after.contains("computer started"), "{after}");
+    // The same if it was never seen whole.
+    fs::remove_file(machine.database()).unwrap();
+    machine.write("entries", &error);
+    let first = machine.errors(&[]);
+    assert!(first.contains("medium confidence"), "{first}");
+    assert!(!first.contains("computer started"), "{first}");
+}
+
+#[test]
+fn says_when_the_last_change_is_in_the_future() {
+    let machine = Machine::new("suspects-future");
+    let day = machine::date(days_ago(-2)).replace(' ', "T");
+    machine.write(
+        "pacman.log",
+        &format!("[{day}:00+0000] [ALPM] transaction started\n[{day}:00+0000] [ALPM] installed a (1-1)\n[{day}:00+0000] [ALPM] transaction completed\n"),
+    );
+    machine.write("entries", &entry("1", days_ago(1), "boom"));
+    let text = machine.errors(&[]);
+    assert!(text.contains("the clock was ahead"), "{text}");
+}
+
+/// Nobody cleaned what a program of the system says about its own problem.
+#[test]
+fn a_report_leaves_out_the_words_of_a_program_that_failed() {
+    let machine = Machine::new("report-failure");
+    machine.write("entries", &entry("1", days_ago(1), "boom"));
+    let pacman = machine.root.join("bin/pacman");
+    fs::write(
+        &pacman,
+        "#!/bin/sh\necho 'error: zelda may not' >&2\nexit 1\n",
+    )
+    .unwrap();
+    let log = machine.root.join("pacman.log");
+    let report = machine.run(&["report", "--log", log.to_str().unwrap()]);
+    assert!(
+        report.contains("could not look for suspects: pacman failed."),
+        "{report}"
+    );
+    assert!(!report.contains("zelda"), "{report}");
+    assert!(machine.errors(&[]).contains("zelda may not"));
 }

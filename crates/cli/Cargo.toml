@@ -12,9 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.10" }
-jiff = "1.1.1"
 verify-collector = { version = "0.1.0", path = "../collector" }
 verify-core = { path = "../core" }
+verify-words = { path = "../words" }
 
 [lints]
 workspace = true

@@ -20,7 +20,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install the tools
-        run: pacman -Syu --noconfirm --needed git python rust cargo-audit sqlite
+        run: pacman -Syu --noconfirm --needed git python rust cargo-audit sqlite gtk4 pkgconf ttf-dejavu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

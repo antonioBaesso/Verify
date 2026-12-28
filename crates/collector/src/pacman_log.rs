@@ -4,6 +4,9 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+use jiff::Timestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::TimeZone;
 use verify_core::pacman::{History, HistoryBuilder};
 
 use crate::lines::{Line, next_line};
@@ -34,6 +37,25 @@ fn read_from(source: impl Read, max: u64) -> Result<History> {
         });
     }
     Ok(builder.finish())
+}
+
+/// Accepts the formats of the pacman log and what a person would type.
+pub fn parse_time(text: &str) -> Option<i64> {
+    if let Ok(time) = Timestamp::strptime("%Y-%m-%dT%H:%M:%S%z", text) {
+        return Some(time.as_second());
+    }
+    let local = DateTime::strptime("%Y-%m-%d %H:%M", text)
+        .or_else(|_| {
+            Date::strptime("%Y-%m-%d", text).map(|date| date.to_datetime(Time::midnight()))
+        })
+        .ok()?;
+    Some(
+        local
+            .to_zoned_datetime(TimeZone::system())
+            .ok()?
+            .timestamp()
+            .as_second(),
+    )
 }
 
 #[cfg(test)]
@@ -68,5 +90,15 @@ mod tests {
         .concat();
         let history = read_from(log.as_slice(), MAX_LOG).unwrap();
         assert_eq!((history.unknown_lines, history.transactions.len()), (0, 1));
+    }
+
+    #[test]
+    fn reads_the_date_formats() {
+        assert_eq!(parse_time("1970-01-02T00:00:00+0000"), Some(86_400));
+        assert_eq!(parse_time("1970-01-01T21:00:00-0300"), Some(86_400));
+        assert!(parse_time("2026-12-27").unwrap() < parse_time("2026-12-27 10:30").unwrap());
+        for bad in ["", "yesterday", "2026-13-01", "2026-12-27 25:00"] {
+            assert_eq!(parse_time(bad), None);
+        }
     }
 }

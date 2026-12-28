@@ -2,9 +2,10 @@
 
 use verify_core::errors::{ErrorKey, Origin, RETENTION, Source};
 use verify_core::redact::Redactor;
+use verify_core::timeline::Boot;
 
 use crate::store::Store;
-use crate::{Result, journal, packages, units};
+use crate::{Result, boots, journal, packages, units};
 
 /// Entries per collection. What is past this is left for the next one.
 const MAX_ENTRIES: u64 = 200_000;
@@ -14,19 +15,23 @@ pub struct Collected {
     pub unknown_lines: u64,
     pub limited: bool,
     pub stopped_early: bool,
-    /// When each boot the journal still keeps started.
-    pub boots: Vec<i64>,
+    /// Every start of the computer that is known, oldest first.
+    pub boots: Vec<Boot>,
+    /// The ones the journal still has, with none missing between them. They may be older than the
+    /// time limit: the computer can stay on for months.
+    pub recent_boots: Vec<Boot>,
 }
 
 pub fn collect(store: &mut Store, redactor: &Redactor, now: i64) -> Result<Collected> {
     let oldest_allowed = now - RETENTION;
+    let listed = boots::list()?;
+    let (seen, unread) = boots::look(store, &listed, now)?;
     let mut writer = store.begin()?;
     let cursor = writer.get("cursor")?;
     let last: Option<i64> = writer.get("last_collection")?.and_then(|v| v.parse().ok());
     let started: Option<i64> = writer.get("history_start")?.and_then(|v| v.parse().ok());
 
-    let boots = journal::boots()?;
-    let oldest = boots.iter().copied().min();
+    let oldest = listed.iter().map(|boot| boot.start).min();
     let start = match (started, last, oldest) {
         // The journal erased entries that had not been read yet: there is a hole in the history.
         (Some(_), Some(last), Some(oldest)) if last < oldest => oldest,
@@ -71,6 +76,8 @@ pub fn collect(store: &mut Store, redactor: &Redactor, now: i64) -> Result<Colle
         writer.add(&key, &Origin::default(), first, now)?;
     }
 
+    let boots = boots::save(&writer, seen)?;
+    let recent_boots = boots::recent(&writer, &listed, oldest_allowed)?;
     if let Some(cursor) = last_cursor {
         writer.set("cursor", &cursor)?;
     }
@@ -80,9 +87,10 @@ pub fn collect(store: &mut Store, redactor: &Redactor, now: i64) -> Result<Colle
     writer.finish(now)?;
     Ok(Collected {
         entries,
-        unknown_lines: outcome.unknown_lines + skipped,
+        unknown_lines: outcome.unknown_lines + skipped + unread,
         limited: outcome.limited,
         stopped_early: outcome.stopped_early,
         boots,
+        recent_boots,
     })
 }

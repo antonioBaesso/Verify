@@ -9,8 +9,8 @@
 A Linux app that crosses system updates with the errors that appeared after them. It points at the main suspects,
 always with the evidence.
 
-> Status: stage 3 of 5. Today it lists the pacman history, tells new errors from old ones, points at suspects and writes a
-> report to share. See the [scope](docs/SCOPE.md).
+> Status: stage 4 of 6. Today it lists the pacman history, tells new errors from old ones, points at suspects and writes a
+> report to share, in the terminal and in a window. See the [scope](docs/SCOPE.md).
 
 ## Use
 
@@ -46,12 +46,14 @@ happens with Flatpak programs, containers and drivers kept outside the kernel pa
 
 ## Your data
 
-The journal erases old entries, so Verify keeps its own history of errors for 90 days, readable only by you. Equal
+The journal erases old entries, so Verify keeps its own history of errors and of when the
+computer started, with which kernel, for 90 days, readable only by you. Equal
 errors become one, and only their first line is kept, without your name, the name of the computer, home folders, email
 addresses, IP addresses or other numbers. This cleaning only recognizes known
 formats: Wi-Fi names, names of other people and a password typed in the wrong place may stay. Verify also keeps the
-position where it stopped reading the journal and, for each error, the path of the program and the unit that failed.
-The path of a program in your home folder is not kept, but its name and its message are.
+position where it stopped reading the journal, the identifier of each start of the computer and, for each error, the path of the program and the unit that failed.
+The path of a program in your home folder is not kept, but its name and its message are. What is past the
+90 days goes away the next time Verify opens the history.
 
 `verify report` hides the same data and shows everything before you copy it. Names and
 versions of packages appear in it, without your user name or the name of the computer. The exception is a computer named
@@ -64,7 +66,8 @@ cargo run -- data --delete   # deletes everything
 
 ## Collect every hour
 
-This is optional and off until you turn it on. Without it, the history only grows when you run `verify errors`.
+This is optional and off until you turn it on. Without it, the history only grows when you run `verify errors` or
+`verify report`, or open the interface.
 
 ```sh
 cargo install --path crates/cli --locked
@@ -74,6 +77,16 @@ systemctl --user enable --now verify-collect.timer
 ```
 
 To turn it off: `systemctl --user disable --now verify-collect.timer`.
+
+## Interface
+
+It has three pages: **Errors** (new and recurring ones, with evidence, suspects and the report), **History** (packages,
+restarts, kernels and errors in order, by period and package) and **Local data** (what is kept, and how to delete it).
+The theme follows the system, or you pick light or dark. It needs GTK 4.12 or newer, and `pkgconf` to build:
+
+```sh
+cargo run --release -p verify-app
+```
 
 ## Develop
 

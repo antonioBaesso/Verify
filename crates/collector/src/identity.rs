@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 
 use verify_core::redact::Redactor;
+use verify_core::sharing::Hide;
 
 use crate::journal::output;
 use crate::{Error, Result};
@@ -26,6 +27,26 @@ pub fn package_redactor() -> Result<Redactor> {
         &host
     };
     Ok(Redactor::new(&people()?, host))
+}
+
+/// What cleans a report before it is shared.
+pub fn hide() -> Result<Hide> {
+    Ok(Hide {
+        texts: redactor()?,
+        packages: package_redactor()?,
+    })
+}
+
+/// Name of the distribution, such as `Arch Linux`.
+pub fn system_name() -> Option<String> {
+    system_name_in(&fs::read_to_string("/etc/os-release").ok()?)
+}
+
+fn system_name_in(os_release: &str) -> Option<String> {
+    let mut lines = os_release.lines();
+    let name = lines.find_map(|line| line.strip_prefix("NAME="))?;
+    let name = name.trim_matches(['"', '\'']);
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 fn is_distribution(host: &str, os_release: &str) -> bool {
@@ -79,5 +100,7 @@ mod tests {
         assert!(is_distribution("arch", system));
         assert!(!is_distribution("ship9", system));
         assert!(!is_distribution("", ""));
+        assert_eq!(system_name_in(system).as_deref(), Some("X"));
+        assert_eq!(system_name_in("ID=x"), None);
     }
 }

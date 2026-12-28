@@ -1,8 +1,10 @@
 //! Fixed rules that point at the packages that may be behind an error. A suspect is not guilty:
 //! each one carries its reasons, and without a link to what failed there is no suspect.
 
+use crate::effect::{Effect, effect};
 use crate::failures::{Failed, Part};
 use crate::pacman::{Change, Transaction};
+use crate::timeline::Boot;
 
 const MAX_SUSPECTS: usize = 3;
 /// An error this close to the moment the change took effect counts as "shortly after".
@@ -51,25 +53,19 @@ pub struct Suspect {
 pub struct Suspects {
     /// Strongest first. Empty if there is no clear suspect.
     pub list: Vec<Suspect>,
-    /// Other packages with a link, left out of the list.
-    pub others: usize,
-}
-
-enum Effect {
-    Boot(i64),
-    Restart(i64),
-    NotYet,
-    Unknown,
+    /// Names of the other packages with a link, left out of the list.
+    pub others: Vec<String>,
 }
 
 /// `changes` goes from oldest to newest and may start before `since`, the moment from which errors
-/// are new: a kernel installed earlier can take effect after it. `boots` are the starts of the computer that are known.
+/// are new: a kernel installed earlier can take effect after it. `boots` are the known starts of the
+/// computer.
 pub fn suspects(
     failed: &Failed,
     first_seen: i64,
     since: i64,
     changes: &[Changes],
-    boots: &[i64],
+    boots: &[Boot],
 ) -> Suspects {
     let kernel = failed.is_kernel();
     let mut found: Vec<(i32, Suspect)> = Vec::new();
@@ -127,11 +123,11 @@ pub fn suspects(
         let dependents = dependency.map_or(0, |item| item.dependents);
         (std::cmp::Reverse(*score), dependents)
     });
-    let others = found.len().saturating_sub(MAX_SUSPECTS);
-    found.truncate(MAX_SUSPECTS);
+    let others = found.split_off(found.len().min(MAX_SUSPECTS));
+    let others = others.into_iter().map(|(_, other)| other.change.package);
     Suspects {
         list: found.into_iter().map(|(_, suspect)| suspect).collect(),
-        others,
+        others: others.collect(),
     }
 }
 
@@ -175,29 +171,6 @@ fn weigh(
     (score, reasons)
 }
 
-/// When the change started to run, which is not when pacman installed it.
-fn effect(
-    change: i64,
-    first_seen: i64,
-    started: Option<i64>,
-    kernel: bool,
-    boots: &[i64],
-) -> Effect {
-    // If the list does not reach the change, a boot in between may be missing.
-    let covered = boots.iter().any(|boot| *boot <= change);
-    let next_boot = boots.iter().copied().filter(|boot| *boot > change).min();
-    match (next_boot, started) {
-        // A later restart does not count: the change was already in effect.
-        (Some(boot), _) if boot <= first_seen && covered => Effect::Boot(boot),
-        (Some(boot), _) if boot <= first_seen => Effect::Unknown,
-        _ if kernel && covered => Effect::NotYet,
-        _ if kernel => Effect::Unknown,
-        (_, Some(start)) if start <= change => Effect::NotYet,
-        (_, Some(start)) if start <= first_seen => Effect::Restart(start),
-        _ => Effect::Unknown,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +181,15 @@ mod tests {
     const DAY: i64 = 24 * 60 * MINUTE;
     /// When the packages changed, in most tests.
     const CHANGE: i64 = 10 * DAY;
+
+    fn whole(starts: &[i64]) -> Vec<Boot> {
+        let boot = |start: &i64| Boot {
+            start: *start,
+            kernel: String::new(),
+            cut: false,
+        };
+        starts.iter().map(boot).collect()
+    }
 
     fn transaction(packages: &[&str], version: &str) -> Transaction {
         let changes = packages.iter().map(|package| Change {
@@ -239,6 +221,7 @@ mod tests {
     }
 
     fn find(failed: &Failed, first_seen: i64, packages: &[&str], boots: &[i64]) -> Suspects {
+        let boots = &whole(boots);
         let changes = [Changes {
             time: CHANGE,
             transaction: &transaction(packages, "1-1"),
@@ -255,7 +238,10 @@ mod tests {
         }
         // Nothing changed, or it changed after the error.
         let failed = owned("app", Part::Program);
-        assert_eq!(suspects(&failed, at, 0, &[], &boots), Suspects::default());
+        assert_eq!(
+            suspects(&failed, at, 0, &[], &whole(&boots)),
+            Suspects::default()
+        );
         assert_eq!(
             find(&failed, CHANGE - 1, &["app"], &boots),
             Suspects::default()
@@ -288,7 +274,7 @@ mod tests {
         let found = find(&failed, CHANGE, &["libc", "sh", "a", "b", "c"], &[]);
         let names = found.list.iter().map(|s| s.change.package.as_str());
         assert_eq!(Vec::from_iter(names), ["b", "a", "c"]);
-        assert_eq!(found.others, 2);
+        assert_eq!(found.others.len(), 2);
     }
 
     #[test]
@@ -352,7 +338,8 @@ mod tests {
         let find = |part| {
             let failed = owned("a", part);
             let boots = [0, CHANGE + DAY];
-            let mut found = suspects(&failed, CHANGE + 3 * DAY, CHANGE, &changes, &boots).list;
+            let mut found =
+                suspects(&failed, CHANGE + 3 * DAY, CHANGE, &changes, &whole(&boots)).list;
             assert_eq!(found.len(), 1);
             found.remove(0).change
         };
@@ -369,7 +356,7 @@ mod tests {
         }];
         let find = |failed: &Failed, boot| {
             let since = CHANGE + DAY;
-            suspects(failed, since + DAY, since, &changes, &[0, boot]).list
+            suspects(failed, since + DAY, since, &changes, &whole(&[0, boot])).list
         };
         let kernel = owned("linux", Part::Kernel);
         let found = find(&kernel, CHANGE + 2 * DAY - MINUTE);

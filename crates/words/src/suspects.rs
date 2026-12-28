@@ -4,19 +4,22 @@ use verify_core::failures::Part;
 use verify_core::suspects::{Confidence, Reason, Suspect};
 
 use crate::errors::show_time;
-use crate::history;
-use crate::lang::Lang;
+use crate::{Lang, history};
 
 /// Such as `curl 1-1 -> 2-1`, with `name` deciding how the package and its version are written.
 pub fn title(lang: Lang, suspect: &Suspect, name: impl Fn(&str) -> String) -> String {
     let (verb, versions) = history::action(lang, &suspect.change.action);
-    let confidence = match suspect.confidence {
+    let confidence = confidence(lang, suspect.confidence);
+    let (package, versions) = (name(&suspect.change.package), name(&versions));
+    format!("{package} {versions} ({verb}, {confidence})")
+}
+
+pub fn confidence(lang: Lang, confidence: Confidence) -> &'static str {
+    match confidence {
         Confidence::High => lang.pick("high confidence", "confiança alta"),
         Confidence::Medium => lang.pick("medium confidence", "confiança média"),
         Confidence::Low => lang.pick("low confidence", "confiança baixa"),
-    };
-    let (package, versions) = (name(&suspect.change.package), name(&versions));
-    format!("{package} {versions} ({verb}, {confidence})")
+    }
 }
 
 pub fn reason(lang: Lang, reason: &Reason, name: impl Fn(&str) -> String) -> String {

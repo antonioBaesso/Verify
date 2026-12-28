@@ -7,8 +7,9 @@ from pathlib import Path
 LAYERS = {
     "core": set(),
     "collector": {"core"},
-    "cli": {"core", "collector"},
-    "service": {"core", "collector"},
+    "words": {"core", "collector"},
+    "cli": {"core", "collector", "words"},
+    "app": {"core", "collector", "words"},
 }
 MAX_LINES = 400
 NETWORK = {"reqwest", "hyper", "ureq", "curl", "isahc", "surf", "attohttpc", "minreq", "rustls", "native-tls",
@@ -23,6 +24,7 @@ CORE_ONLY = [
 ]
 EVERYWHERE = [
     (r"\bstd::(net\b|\{[^;]*\bnet\b)", "version 1 does not use the network"),
+    (r"\bgio::(\{[^;]*\b)?(Socket|Tcp|Tls|Network|Resolver|Inet)", "version 1 does not use the network"),
     (r"\bunsafe\b", "unsafe is forbidden"),
     (r"Command::new\(\s*\"(\S*/)?(sudo|su|doas|pkexec|run0)\"", "Verify never raises its privileges"),
     (r"Command::new\(\s*\"(\S*/)?(sh|bash|zsh|fish|dash)\"", "run the program directly, without a shell"),

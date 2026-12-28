@@ -40,12 +40,13 @@ if command -v cargo >/dev/null; then start "format" cargo fmt --check; fi
 finish
 command -v cargo >/dev/null || { echo "FAIL  cargo not found. Install it: sudo pacman -S --needed rustup && rustup default stable"; exit 3; }
 # Cargo locks its build folder, so these run one after the other.
-start "clippy" cargo clippy --locked --all-targets -- -D warnings; finish
-start "tests" cargo test --locked; finish
+pkg-config --exists gtk4 || { echo "FAIL  GTK 4 not found. Install it: sudo pacman -S --needed gtk4 pkgconf"; exit 3; }
+start "clippy" cargo clippy --locked --workspace --all-targets -- -D warnings; finish
+start "tests" cargo test --locked --workspace; finish
 [ "$MODE" = full ] || exit 0
 
 export CARGO_TARGET_DIR=$PWD/target
-start "release build" cargo build --locked --release; finish
+start "release build" cargo build --locked --workspace --release; finish
 start "reads the sample log" target/release/verify history --log fixtures/pacman.log
 if [ -r /var/log/pacman.log ]; then start "matches the real pacman.log" compare_real_log
 else echo "--    real log not compared (no /var/log/pacman.log)"; fi

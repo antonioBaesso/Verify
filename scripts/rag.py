@@ -107,9 +107,11 @@ def search(query, source=None, limit=5, minimum=1):
     db = index()
     # The prefix covers plurals and simple inflections.
     expression = " OR ".join(f'"{w}"' + ("*" if len(w) > 4 else "") for w in words)
+    # The documents rule, and the code repeats their words more often: a match in them counts double.
     rows = db.execute(
         "SELECT source, path, line, title, text FROM chunks WHERE chunks MATCH ? AND (? IS NULL OR source = ?)"
-        " ORDER BY bm25(chunks, 0, 2, 0, 4, 1) LIMIT 40", (expression, source, source)).fetchall()
+        " ORDER BY bm25(chunks, 0, 2, 0, 4, 1) * iif(path LIKE '%.md', 2, 1) LIMIT 40",
+        (expression, source, source)).fetchall()
     db.close()
     good = [r for r in rows if sum(w in plain(f"{r[1]} {r[3]} {r[4]}") for w in words) >= minimum]
     return good[:limit]

@@ -16,8 +16,8 @@ always with the evidence.
 
 ## Install
 
-There is no release yet. Version 0.1.0 will be in the AUR, in two packages: `verify`, for the terminal, and `verify-app`,
-the window. Until then, build it from this folder. It needs Rust, SQLite and a distribution with pacman and systemd:
+Version 0.1.0 is [released](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.0), but it is not in the AUR yet. There it will be two packages: `verify`, for
+the terminal, and `verify-app`, the window. Until then, build it from this folder. It needs Rust, SQLite and a distribution with pacman and systemd:
 
 ```sh
 cargo install --path crates/cli --locked   # the terminal: verify

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code hooks. Exit code 2 blocks and gives the reason to Claude.
 They guard against mistakes and are not a sandbox: a disguised command can get through."""
-import hashlib, json, os, re, shutil, subprocess, sys
+import hashlib, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,7 +96,19 @@ def after_file(d):
         block("This breaks docs/ARCHITECTURE.md:\n" + "\n".join(found))
 
 
-def session_start(_):
+def start_mark(d):
+    session = re.sub(r"[^A-Za-z0-9-]", "", d.get("session_id", ""))
+    return RUN / f"start-{session}" if session else None
+
+
+def session_start(d):
+    if mark := start_mark(d):
+        RUN.mkdir(parents=True, exist_ok=True)
+        for old in RUN.glob("start-*"):
+            if time.time() - old.stat().st_mtime > 7 * 24 * 60 * 60:
+                old.unlink(missing_ok=True)
+        if not mark.exists():  # it also runs after a resume or a compaction
+            mark.write_text(fingerprint())
     branch = subprocess.run(["git", "status", "-sb"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     notes = [] if shutil.which("cargo") else ["Rust is not installed: the tests will not run."]
     import rag
@@ -127,6 +139,10 @@ def fingerprint():
 def stop(d):
     mark, current = RUN / "verified", fingerprint()
     if mark.exists() and mark.read_text() == current:
+        return
+    # Whoever only read the project, as a reviewer does, does not answer for its state.
+    start = start_mark(d)
+    if start and start.exists() and start.read_text() == current:
         return
     r = subprocess.run(["./scripts/verify.sh", "quick"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode == 0:

@@ -4,6 +4,8 @@ mod collect;
 mod identity;
 mod journal;
 mod lines;
+mod origins;
+mod packages;
 pub mod pacman_log;
 mod store;
 mod units;
@@ -11,7 +13,8 @@ mod units;
 use std::{fmt, io};
 
 pub use collect::{Collected, collect};
-pub use identity::redactor;
+pub use identity::{package_redactor, redactor};
+pub use origins::{Origins, origins};
 pub use store::{Store, Summary, default_path};
 
 #[derive(Debug)]

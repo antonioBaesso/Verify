@@ -1,16 +1,101 @@
 //! Finds the failed systemd units, from the system and from the person.
 
+use std::collections::{BTreeSet, HashMap};
+
 use serde_json::Value;
 
-use crate::journal::output;
+use crate::journal::{output, run};
 use crate::{Error, Result};
 
 const MAX_UNITS: usize = 200;
+const DETAILS: &str = "--property=Names,Type,FragmentPath,SourcePath,ExecStart,\
+    ExecMainStartTimestamp,InactiveExitTimestamp";
 
 pub struct FailedUnit {
     pub name: String,
     /// When it failed, if systemd knows.
     pub since: Option<i64>,
+}
+
+/// What systemd knows about a unit, to find the package behind it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Details {
+    /// Files that define it.
+    pub files: Vec<String>,
+    /// Path of the program it runs.
+    pub command: Option<String>,
+    pub started: Option<i64>,
+    /// It does its work and ends, instead of staying on.
+    pub runs_and_ends: bool,
+}
+
+/// Asks the system and the user managers, since an error does not tell which one has the unit. Also
+/// returns how many units could not be read.
+pub fn details(names: &[String]) -> Result<(HashMap<String, Details>, u64)> {
+    let mut refused = BTreeSet::new();
+    let mut found: HashMap<String, Details> = HashMap::new();
+    for scope in ["--system", "--user"] {
+        for names in names.chunks(MAX_UNITS) {
+            let text = show(scope, names, &mut refused)?;
+            for block in text.split("\n\n") {
+                for name in names.iter().filter(|name| has_name(block, name)) {
+                    let details = parse_details(block);
+                    let known = found.entry(name.clone()).or_default();
+                    known.files.extend(details.files);
+                    known.command = known.command.take().or(details.command);
+                    // Started in both: there is no way to tell which one failed.
+                    known.started = known.started.xor(details.started);
+                    known.runs_and_ends |= details.runs_and_ends;
+                }
+            }
+        }
+    }
+    Ok((found, refused.len() as u64))
+}
+
+/// A single name systemd refuses spoils the whole answer. Then it asks for one at a time.
+fn show(scope: &str, names: &[String], refused: &mut BTreeSet<String>) -> Result<String> {
+    let mut args = vec![scope, "show", "--timestamp=unix", DETAILS, "--"];
+    args.extend(names.iter().map(String::as_str));
+    let result = run("systemctl", &args)?;
+    if result.status.success() {
+        return Ok(String::from_utf8_lossy(&result.stdout).into_owned());
+    }
+    if let [name] = names {
+        refused.insert(name.clone());
+        return Ok(String::new());
+    }
+    let mut all = String::new();
+    for name in names {
+        all += &show(scope, std::slice::from_ref(name), refused)?;
+        all += "\n\n";
+    }
+    Ok(all)
+}
+
+fn has_name(block: &str, name: &str) -> bool {
+    let names = block.lines().find_map(|line| line.strip_prefix("Names="));
+    names.is_some_and(|names| names.split(' ').any(|other| other == name))
+}
+
+fn parse_details(block: &str) -> Details {
+    let value = |key: &str| {
+        let mut fields = block.lines().filter_map(|line| line.split_once('='));
+        let (_, value) = fields.find(|(name, _)| *name == key)?;
+        Some(value).filter(|value| !value.is_empty())
+    };
+    let time = |key| value(key)?.strip_prefix('@')?.parse().ok();
+    let files = ["FragmentPath", "SourcePath"].into_iter().filter_map(value);
+    // Only the path: the arguments may hold a password.
+    let command = value("ExecStart").and_then(|text| text.strip_prefix("{ path="));
+    let command = command.and_then(|text| text.split(" ;").next());
+    let started = time("ExecMainStartTimestamp").or_else(|| time("InactiveExitTimestamp"));
+    Details {
+        files: files.map(str::to_owned).collect(),
+        command: command.map(str::to_owned),
+        started,
+        runs_and_ends: value("Type") == Some("oneshot"),
+    }
 }
 
 /// Returns the failed units and how many could not be read.
@@ -90,5 +175,23 @@ mod tests {
         assert_eq!(since(details, "a.service"), Some(10));
         assert_eq!(since(details, "b.service"), None);
         assert_eq!(since(details, "c.service"), None);
+    }
+
+    #[test]
+    fn reads_what_defines_a_unit() {
+        let block = "Names=a.service b.service\nType=simple\nFragmentPath=/usr/lib/a.service\n\
+                     SourcePath=\nInactiveExitTimestamp=@5\nExecMainStartTimestamp=@9\n\
+                     ExecStart={ path=/usr/bin/a ; argv[]=/usr/bin/a --token x ; pid=0 }\n";
+        assert!(has_name(block, "b.service") && !has_name(block, "service"));
+        let details = Details {
+            files: vec!["/usr/lib/a.service".to_owned()],
+            command: Some("/usr/bin/a".to_owned()),
+            started: Some(9),
+            runs_and_ends: false,
+        };
+        assert_eq!(parse_details(block), details);
+        let oneshot = parse_details(&block.replace("simple", "oneshot"));
+        assert!(oneshot.runs_and_ends);
+        assert_eq!(parse_details("Names=x.service\n"), Details::default());
     }
 }

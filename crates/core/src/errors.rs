@@ -26,10 +26,20 @@ pub struct ErrorKey {
     pub text: String,
 }
 
+/// What failed, to find the package behind it. It does not make two errors different.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Origin {
+    /// Path of the program. Empty if it is not known or could not come from a package.
+    pub program: String,
+    /// The unit the message is about, when another one wrote it. Empty if it is the same.
+    pub unit: String,
+}
+
 /// Times are seconds since 1970.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorGroup {
     pub key: ErrorKey,
+    pub origin: Origin,
     pub first_seen: i64,
     pub last_seen: i64,
     pub count: u64,
@@ -70,6 +80,7 @@ mod tests {
         };
         ErrorGroup {
             key,
+            origin: Origin::default(),
             first_seen,
             last_seen,
             count: 1,

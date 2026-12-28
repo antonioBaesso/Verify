@@ -7,9 +7,12 @@ use jiff::Timestamp;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use verify_collector::{Collected, Summary};
-use verify_core::errors::{Comparison, ErrorGroup, RETENTION, Source};
+use verify_core::errors::{ErrorGroup, ErrorKey, RETENTION, Source};
+use verify_core::suspects::Suspects;
 
+use crate::analysis::Analysis;
 use crate::lang::Lang;
+use crate::{explain, suspects};
 
 /// Accepts the formats of the pacman log and what a person would type.
 pub fn parse_time(text: &str) -> Option<i64> {
@@ -31,7 +34,7 @@ pub fn parse_time(text: &str) -> Option<i64> {
     )
 }
 
-fn show_time(seconds: i64) -> String {
+pub fn show_time(seconds: i64) -> String {
     match Timestamp::from_second(seconds) {
         Ok(time) => time
             .to_zoned_datetime(TimeZone::system())
@@ -41,103 +44,146 @@ fn show_time(seconds: i64) -> String {
     }
 }
 
-pub fn print(
-    out: &mut impl Write,
-    lang: Lang,
-    change: i64,
-    result: &Comparison,
-    all: bool,
-) -> io::Result<()> {
-    let time = show_time(change);
-    match lang {
-        Lang::En => writeln!(out, "New errors since {time}: {}", result.new.len())?,
-        Lang::Pt => writeln!(out, "Erros novos desde {time}: {}", result.new.len())?,
-    }
-    print_groups(out, lang, &result.new)?;
-    match (lang, all) {
-        (Lang::En, true) => writeln!(out, "\nAlready there before: {}", result.known.len())?,
-        (Lang::Pt, true) => writeln!(out, "\nJá existiam antes: {}", result.known.len())?,
-        (Lang::En, false) => writeln!(
-            out,
-            "\nAlready there before: {} (--all shows them)",
-            result.known.len()
-        )?,
-        (Lang::Pt, false) => writeln!(
-            out,
-            "\nJá existiam antes: {} (--all mostra)",
-            result.known.len()
-        )?,
-    }
-    if all {
-        print_groups(out, lang, &result.known)?;
-    }
-    if let Some(days) = result.short_history_days {
-        match lang {
-            Lang::En => writeln!(
-                out,
-                "\nWarning: there is little history before this date (days: {days}). Some \"new\" errors may be old ones."
-            )?,
-            Lang::Pt => writeln!(
-                out,
-                "\nAviso: há pouco histórico antes dessa data (dias: {days}). Alguns erros \"novos\" podem ser antigos."
-            )?,
+pub fn print(out: &mut impl Write, lang: Lang, analysis: &Analysis, all: bool) -> io::Result<()> {
+    let (new, known) = (&analysis.errors.new, &analysis.errors.known);
+    let label = lang.pick("New errors since", "Erros novos desde");
+    writeln!(out, "{label} {}: {}", show_time(analysis.since), new.len())?;
+    for (index, group) in new.iter().enumerate() {
+        print_group(out, lang, group)?;
+        if let Ok(all) = &analysis.suspects {
+            print_suspects(out, lang, &all[index])?;
         }
+    }
+    let label = lang.pick("Already there before", "Já existiam antes");
+    let hint = match all {
+        true => "",
+        false => lang.pick(" (--all shows them)", " (--all mostra)"),
+    };
+    writeln!(out, "\n{label}: {}{hint}", known.len())?;
+    if all {
+        for group in known {
+            print_group(out, lang, group)?;
+        }
+    }
+    let warnings = warnings(lang, analysis);
+    if !warnings.is_empty() {
+        writeln!(out, "\n{}", warnings.join("\n"))?;
     }
     Ok(())
 }
 
-fn print_groups(out: &mut impl Write, lang: Lang, groups: &[ErrorGroup]) -> io::Result<()> {
-    for group in groups {
-        let key = &group.key;
-        // The unit goes first: systemd sets it, while a program can claim any name.
-        let origin = match (key.unit.as_str(), key.program.as_str()) {
-            (unit, "") => unit.to_owned(),
-            ("", program) => program.to_owned(),
-            (unit, program) => format!("{unit} ({program})"),
-        };
-        let text = match key.source {
-            Source::FailedUnit => {
-                lang.pick("the unit is in the failed state", "a unidade está em falha")
-            }
-            Source::Unreadable => lang.pick(
-                "the message is too long to read",
-                "a mensagem é grande demais para ler",
-            ),
-            Source::Message => &key.text,
-        };
-        writeln!(
-            out,
-            "\n  {}  {}x  {origin}\n    {text}",
-            show_time(group.first_seen),
-            group.count
-        )?;
+fn print_group(out: &mut impl Write, lang: Lang, group: &ErrorGroup) -> io::Result<()> {
+    writeln!(
+        out,
+        "\n  {}  {}x  {}\n    {}",
+        show_time(group.first_seen),
+        group.count,
+        origin(&group.key),
+        text(lang, &group.key)
+    )
+}
+
+fn print_suspects(out: &mut impl Write, lang: Lang, found: &Suspects) -> io::Result<()> {
+    if found.list.is_empty() {
+        return writeln!(out, "    {}", suspects::none(lang));
+    }
+    writeln!(out, "    {}", lang.pick("Suspects:", "Suspeitos:"))?;
+    for suspect in &found.list {
+        let title = suspects::title(lang, suspect, str::to_owned);
+        writeln!(out, "      {title}")?;
+        for reason in &suspect.reasons {
+            let reason = suspects::reason(lang, reason, str::to_owned);
+            writeln!(out, "        - {reason}")?;
+        }
+    }
+    if found.others > 0 {
+        writeln!(out, "      {}", suspects::others(lang, found.others))?;
     }
     Ok(())
+}
+
+/// Where the error came from. The unit goes first: systemd sets it, while a program can claim any
+/// name.
+pub fn origin(key: &ErrorKey) -> String {
+    match (key.unit.as_str(), key.program.as_str()) {
+        (unit, "") => unit.to_owned(),
+        ("", program) => program.to_owned(),
+        (unit, program) => format!("{unit} ({program})"),
+    }
+}
+
+pub fn text(lang: Lang, key: &ErrorKey) -> &str {
+    match key.source {
+        Source::FailedUnit => {
+            lang.pick("the unit is in the failed state", "a unidade está em falha")
+        }
+        Source::Unreadable => lang.pick(
+            "the message is too long to read",
+            "a mensagem é grande demais para ler",
+        ),
+        Source::Message => &key.text,
+    }
+}
+
+/// What the person needs to know about the limits of this comparison.
+pub fn warnings(lang: Lang, analysis: &Analysis) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Some(days) = analysis.errors.short_history_days {
+        found.push(match lang {
+            Lang::En => format!(
+                "Warning: there is little history before this date (days: {days}). Some \"new\" errors may be old ones."
+            ),
+            Lang::Pt => format!(
+                "Aviso: há pouco histórico antes dessa data (dias: {days}). Alguns erros \"novos\" podem ser antigos."
+            ),
+        });
+    }
+    if let Err(error) = &analysis.suspects {
+        let label = lang.pick(
+            "Warning: could not look for suspects",
+            "Aviso: não consegui procurar os suspeitos",
+        );
+        found.push(format!("{label}: {}.", explain(lang, error)));
+    }
+    if analysis.unread > 0 {
+        let label = lang.pick(
+            "Answers of systemd or pacman not recognized, so a suspect may be missing",
+            "Respostas do systemd ou do pacman não reconhecidas, então pode faltar um suspeito",
+        );
+        found.push(format!("{label}: {}.", analysis.unread));
+    }
+    found.extend(collection_warnings(
+        lang,
+        &analysis.collected,
+        analysis.dropped,
+    ));
+    if analysis.unknown_lines > 0 {
+        let label = lang.pick(
+            "Pacman log lines not recognized",
+            "Linhas do log do pacman não reconhecidas",
+        );
+        found.push(format!("{label}: {}.", analysis.unknown_lines));
+    }
+    found
 }
 
 /// What the person needs to know about the limits of this collection.
-pub fn print_warnings(
-    out: &mut impl Write,
-    lang: Lang,
-    collected: &Collected,
-    dropped: u64,
-) -> io::Result<()> {
+pub fn collection_warnings(lang: Lang, collected: &Collected, dropped: u64) -> Vec<String> {
+    let mut found = Vec::new();
     if collected.limited {
-        writeln!(
-            out,
-            "{}",
-            lang.pick(
-                "Warning: you can only see your own messages, not the ones from the system. Joining the systemd-journal group gives access.",
-                "Aviso: você só vê as suas próprias mensagens, não as do sistema. Entrar no grupo systemd-journal dá acesso.",
-            )
-        )?;
+        found.push(lang.pick(
+            "Warning: you can only see your own messages, not the ones from the system. Joining the systemd-journal group gives access.",
+            "Aviso: você só vê as suas próprias mensagens, não as do sistema. Entrar no grupo systemd-journal dá acesso.",
+        ).to_owned());
     }
     if collected.stopped_early {
-        let text = lang.pick(
-            "There are more errors to read. Collect again.",
-            "Há mais erros para ler. Colete de novo.",
+        found.push(
+            lang.pick(
+                "There are more errors to read. Collect again.",
+                "Há mais erros para ler. Colete de novo.",
+            )
+            .to_owned(),
         );
-        writeln!(out, "{text}")?;
     }
     for (count, en, pt) in [
         (
@@ -152,10 +198,10 @@ pub fn print_warnings(
         ),
     ] {
         if count > 0 {
-            writeln!(out, "{}: {count}.", lang.pick(en, pt))?;
+            found.push(format!("{}: {count}.", lang.pick(en, pt)));
         }
     }
-    Ok(())
+    found
 }
 
 pub fn print_data(

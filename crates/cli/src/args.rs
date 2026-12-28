@@ -50,16 +50,30 @@ pub fn command(lang: Lang) -> Command {
                     "Shows the errors that appeared after the last change",
                     "Mostra os erros que surgiram depois da última mudança",
                 ))
-                .arg(Arg::new("since").long("since").value_name("DATE").help(t(
-                    "Compares from this date on, as in \"2026-12-27\" or \"2026-12-27 10:30\"",
-                    "Compara a partir desta data, como \"2026-12-27\" ou \"2026-12-27 10:30\"",
-                )))
+                .arg(since(lang))
                 .arg(flag(
                     "all",
                     'a',
                     t(
                         "Also shows the errors that were already there",
                         "Mostra também os erros que já existiam",
+                    ),
+                ))
+                .arg(log(lang)),
+        )
+        .subcommand(
+            Command::new("report")
+                .about(t(
+                    "Shows a summary to share in forums, without known personal data",
+                    "Mostra um resumo para compartilhar em fóruns, sem os dados pessoais conhecidos",
+                ))
+                .arg(since(lang))
+                .arg(flag(
+                    "copy",
+                    'c',
+                    t(
+                        "Copies the summary after you read it and agree",
+                        "Copia o resumo depois que você ler e concordar",
                     ),
                 ))
                 .arg(log(lang)),
@@ -81,6 +95,16 @@ pub fn command(lang: Lang) -> Command {
                         .help(t("Deletes the whole history", "Apaga todo o histórico")),
                 ),
         )
+}
+
+fn since(lang: Lang) -> Arg {
+    Arg::new("since")
+        .long("since")
+        .value_name("DATE")
+        .help(lang.pick(
+            "Compares from this date on, as in \"2026-12-27\" or \"2026-12-27 10:30\"",
+            "Compara a partir desta data, como \"2026-12-27\" ou \"2026-12-27 10:30\"",
+        ))
 }
 
 fn limit(help: &'static str) -> Arg {

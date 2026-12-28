@@ -157,6 +157,77 @@ fn speaks_portuguese_in_both_themes() {
     run(&broken("window-pt"), "portuguese", "pt_BR.UTF-8");
 }
 
+/// A computer that does not exist, for the pictures of the README: `scripts/make_gif.sh`.
+#[test]
+fn shows_the_example_of_the_readme() {
+    for (name, lang) in [("en", "C"), ("pt", "pt_BR.UTF-8")] {
+        let machine = Machine::new(&format!("window-readme-{name}"));
+        let mut log = String::new();
+        for (days, lines) in [
+            (12, "upgraded bluez (5.80-1 -> 5.81-1)"),
+            (6, "installed krita (5.3.1-1)"),
+            (
+                2,
+                "upgraded qt6-base (6.9.1-1 -> 6.10.0-1)|upgraded plasma-workspace (6.4.5-1 -> 6.5.0-1)|upgraded firefox (145.0-1 -> 146.0-1)|installed kdiagram (3.0.1-2)",
+            ),
+        ] {
+            let time = machine::date(days_ago(days)).replace(' ', "T");
+            log += &format!("[{time}:00+0000] [ALPM] transaction started\n");
+            for line in lines.split('|') {
+                log += &format!("[{time}:00+0000] [ALPM] {line}\n");
+            }
+            log += &format!("[{time}:00+0000] [ALPM] transaction completed\n");
+        }
+        machine.write("pacman.log", &log);
+        let started = days_ago(2) + 1200;
+        let failed = started + 180;
+        machine.write(
+            "boots",
+            &format!(
+                r#"[{{"boot_id":"a1","first_entry":{}000000}},{{"boot_id":"b2","first_entry":{started}000000}}]"#,
+                days_ago(12) + 900,
+            ),
+        );
+        machine.write(
+            "owners",
+            "/usr/bin/plasmashell is owned by plasma-workspace 6.5.0-1\n",
+        );
+        machine.write(
+            "installed",
+            "Name : plasma-workspace\nProvides : None\nDepends On : qt6-base\n\n\
+             Name : qt6-base\nProvides : None\nDepends On : None\n\n\
+             Name : firefox\nProvides : None\nDepends On : None\n",
+        );
+        let error = |cursor: &str, time: i64, program: &str, message: &str| {
+            entry(cursor, time, message)
+                .replace("app.service", &format!("{program}.service"))
+                .replace(
+                    "\"app\"",
+                    &format!("\"{program}\",\"_EXE\":\"/usr/bin/{program}\""),
+                )
+        };
+        let shell = "error loading the panel: module org.kde.plasma.clock is not installed";
+        let entries = [
+            error(
+                "1",
+                days_ago(11),
+                "bluetoothd",
+                "Failed to set mode: Blocked through rfkill",
+            ),
+            error("2", failed, "plasmashell", shell),
+            error(
+                "3",
+                started + 60,
+                "bluetoothd",
+                "Failed to set mode: Blocked through rfkill",
+            ),
+            error("4", days_ago(1), "plasmashell", shell),
+        ];
+        machine.write("entries", &entries.concat());
+        run(&machine, "readme", lang);
+    }
+}
+
 /// Never by itself: `run` prepares the environment.
 #[test]
 #[ignore = "started by the other tests"]
@@ -172,6 +243,7 @@ fn inside() {
         "damaged" => damaged(&window),
         "refused" => refused(&window),
         "empty" => empty(&window),
+        "readme" => readme(&window),
         "portuguese" => portuguese(&window),
         other => panic!("{other}"),
     }
@@ -326,6 +398,30 @@ fn portuguese(window: &Window) {
     window.shot("report-light");
 }
 
+fn readme(window: &Window) {
+    let lang = Lang::from_env();
+    let name = |shot: &str| format!("{shot}-{}", lang.pick("en", "pt"));
+    window.wait_for("plasma-workspace");
+    window.wait_for("qt6-base");
+    window.press(lang.pick("Dark", "Escuro"));
+    window.shot(&name("1-errors"));
+    window.press(lang.pick("Report", "Relatório"));
+    window.wait_for(lang.pick("## Verify report", "## Relatório do Verify"));
+    window.shot(&name("2-report"));
+    let dialog = gtk::Window::list_toplevels().into_iter();
+    let dialog = dialog.filter(|window| !window.is::<gtk::ApplicationWindow>());
+    for dialog in dialog.filter_map(|window| window.downcast::<gtk::Window>().ok()) {
+        dialog.close();
+    }
+    window.press(lang.pick("Light", "Claro"));
+    window.shot(&name("3-errors"));
+    window.press(lang.pick("Dark", "Escuro"));
+    window.press(lang.pick("History", "Histórico"));
+    window.press(lang.pick("Packages", "Pacotes"));
+    window.wait_for(lang.pick("3 events", "3 eventos"));
+    window.shot(&name("4-history"));
+}
+
 struct Window {
     root: gtk::ApplicationWindow,
     _app: gtk::Application,
@@ -453,11 +549,21 @@ impl Window {
         // Nobody looks at the virtual screen, so it draws nothing by itself.
         let window = window.downcast::<gtk::Window>().unwrap();
         let child = window.child().unwrap();
-        let (width, height) = window.default_size();
-        let height = height.max(child.measure(gtk::Orientation::Vertical, width).1);
-        child.queue_resize();
-        child.measure(gtk::Orientation::Vertical, width);
-        child.allocate(width, height, -1, None);
+        // The virtual screen is small, but the picture does not depend on it.
+        let (width, height) = if window.is::<gtk::ApplicationWindow>() {
+            (1120, 860)
+        } else {
+            window.default_size()
+        };
+        // The second time, the pages that scroll already know their size.
+        for _ in 0..2 {
+            for widget in self.find(|_| true) {
+                widget.queue_resize();
+            }
+            child.measure(gtk::Orientation::Horizontal, -1);
+            child.measure(gtk::Orientation::Vertical, width);
+            child.allocate(width, height, -1, None);
+        }
         let snapshot = gtk::Snapshot::new();
         window.snapshot_child(&child, &snapshot);
         let node = snapshot.to_node().unwrap();

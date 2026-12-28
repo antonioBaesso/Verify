@@ -68,8 +68,12 @@ fn run(machine: &Machine, scenario: &str, lang: &str) {
     drop(screen);
     let _ = std::fs::remove_dir_all(&sockets);
     let text = String::from_utf8_lossy(&output.stderr);
-    // The virtual screen does not know every key of the keyboard.
-    let lines = text.lines().filter(|line| !line.contains("Can't handle"));
+    // Not about the window: the virtual screen does not know every key of the keyboard, and the
+    // C library may not have the language of the test, which Verify does not need.
+    let outside = ["Can't handle", "Locale not supported by C library"];
+    let lines = text
+        .lines()
+        .filter(|line| !outside.iter().any(|known| line.contains(known)));
     let text: String = lines.map(|line| format!("{line}\n")).collect();
     assert!(output.status.success(), "{text}");
     for problem in ["Gtk-CRITICAL", "Gtk-WARNING", "Theme parsing"] {

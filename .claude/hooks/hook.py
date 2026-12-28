@@ -9,7 +9,7 @@ RUN = RAIZ / ".harness" / "run"
 sys.path.insert(0, str(RAIZ / "scripts"))
 os.environ["PATH"] += f":{Path.home()}/.cargo/bin"
 
-HARNESS = (".claude/", ".githooks/", ".harness/", "scripts/", "CLAUDE.md", "docs/ESCOPO.md", "docs/ARQUITETURA.md",
+HARNESS = (".claude/", ".githooks/", ".github/", ".harness/", "scripts/", "CLAUDE.md", "docs/ESCOPO.md", "docs/ARQUITETURA.md",
            "docs/SEGURANCA.md")
 INICIO = r"(?:^|[|;&(]\s*)(?:\w+=\S*\s+)*"
 GIT = r"\bgit\b[^|;&\n]*\s"
@@ -31,7 +31,7 @@ PERGUNTAR = [
     (r"\bjournalctl\b(?![^|;&]*--(list-boots|disk-usage|version|help))", "O journal pode ter dados pessoais, e a saída vai para o modelo."),
     (r"\bcargo\s+install\b", "Isso instala um programa na sua conta."),
     (r"(>>?|\btee\b[^|;&]*|\bsed\b[^|;&]*\s-i[^|;&]*|\b(rm|mv|cp|chmod|truncate|ln)\b[^|;&]*)\s*[\"']?(\./)?"
-     r"(\.claude/|\.githooks/|\.harness/(?!run/)|scripts/|CLAUDE\.md|docs/(ESCOPO|ARQUITETURA|SEGURANCA)\.md)", "Isso altera as regras do projeto."),
+     r"(\.claude/|\.githooks/|\.github/|\.harness/(?!run/)|scripts/|CLAUDE\.md|docs/(ESCOPO|ARQUITETURA|SEGURANCA)\.md)", "Isso altera as regras do projeto."),
 ]
 
 

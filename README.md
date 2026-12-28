@@ -1,5 +1,7 @@
 # Verify
 
+[![CI](https://github.com/antonioBaesso/verify/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/antonioBaesso/verify/actions/workflows/ci.yml)
+
 **Meu PC funcionava ontem. O que mudou?**
 
 App para Linux que vai cruzar as atualizações do sistema com os erros que surgiram depois delas e mostrar os

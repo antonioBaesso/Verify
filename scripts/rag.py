@@ -4,7 +4,7 @@ Usa SQLite FTS5 (BM25). Nada sai da máquina e não há modelo de embeddings.
 
 Uso: rag.py buscar "termos" [--fonte projeto|arch] [-n 5]
      rag.py indexar"""
-import argparse, os, re, sqlite3, subprocess, sys, unicodedata
+import argparse, os, re, shutil, sqlite3, subprocess, sys, unicodedata
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -59,6 +59,8 @@ def trechos_projeto():
 
 
 def caminhos_manuais():
+    if not shutil.which("man"):
+        return
     for manual in MANUAIS:
         nome, secao = manual.rsplit(".", 1)
         r = subprocess.run(["man", "--locale=C", "-w", secao, nome], capture_output=True, text=True)
@@ -85,10 +87,7 @@ def indexar():
         banco.execute("DELETE FROM trechos WHERE fonte = 'projeto'")
         inserir = "INSERT INTO trechos VALUES (?, ?, ?, ?, ?)"
         banco.executemany(inserir, trechos_projeto())
-        try:
-            manuais = list(caminhos_manuais())
-        except FileNotFoundError:  # sem o comando man
-            manuais = []
+        manuais = list(caminhos_manuais())
         # Os manuais só são relidos quando os pacotes deles mudam.
         chave = VERSAO + "|".join(f"{c}:{os.stat(c).st_mtime_ns}" for _, _, c in manuais if os.path.exists(c))
         atual = banco.execute("SELECT valor FROM meta WHERE chave = 'arch'").fetchone()

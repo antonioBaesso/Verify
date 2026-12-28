@@ -3,6 +3,7 @@ name = "verify-core"
 description = "Regras puras do Verify, sem acesso ao sistema"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

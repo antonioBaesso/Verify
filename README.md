@@ -30,3 +30,7 @@ python3 scripts/rag.py buscar "journal field unit" --fonte arch
 
 O projeto usa o Claude Code com regras em `CLAUDE.md`, cinco subagents e hooks em `.claude/`. A busca (`rag.py`) é
 local e cobre os docs, o código e os manuais instalados do pacman e do systemd.
+
+## Licença
+
+[MIT](LICENSE)

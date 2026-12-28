@@ -19,9 +19,14 @@ cargo run -- historico --todas
 
 O Verify só lê o log. Ele não altera o sistema nem acessa a rede.
 
-## Testar
+## Desenvolver
 
 ```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
+git config core.hooksPath .githooks   # uma vez, depois de clonar
+./scripts/verify.sh quick             # regras, formato, clippy e testes
+./scripts/verify.sh full              # também compila em release e confere o log real
+python3 scripts/rag.py buscar "journal field unit" --fonte arch
 ```
+
+O projeto usa o Claude Code com regras em `CLAUDE.md`, cinco subagents e hooks em `.claude/`. A busca (`rag.py`) é
+local e cobre os docs, o código e os manuais instalados do pacman e do systemd.

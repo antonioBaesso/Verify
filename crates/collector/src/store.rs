@@ -1,0 +1,294 @@
+//! Local history in SQLite. Keeps errors already grouped and without known personal data.
+
+use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use verify_core::errors::{ErrorGroup, ErrorKey, RETENTION, Source};
+
+use crate::{Error, Result};
+
+/// Limits of groups, so a program that makes up messages can neither fill the disk nor push out
+/// the errors of others.
+const MAX_GROUPS: i64 = 20_000;
+const MAX_GROUPS_PER_UNIT: i64 = 500;
+const SCHEMA: i64 = 1;
+
+const MESSAGE: i64 = 0;
+const FAILED_UNIT: i64 = 1;
+const UNREADABLE: i64 = 2;
+
+pub struct Store {
+    connection: Connection,
+}
+
+pub struct Summary {
+    pub groups: u64,
+    /// Since when there is data. `None` if nothing was collected.
+    pub history_start: Option<i64>,
+    pub last_collection: Option<i64>,
+    /// The last collection only saw the person's own messages.
+    pub limited: bool,
+    /// Errors not kept so far, for being over the limits.
+    pub dropped: u64,
+}
+
+/// `$XDG_STATE_HOME/verify/verify.sqlite`, or the default in `~/.local/state`.
+pub fn default_path() -> Option<PathBuf> {
+    // The specification says to ignore relative paths.
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let state =
+        absolute("XDG_STATE_HOME").or_else(|| Some(absolute("HOME")?.join(".local/state")))?;
+    Some(state.join("verify/verify.sqlite"))
+}
+
+impl Store {
+    /// Opens the database, creating the folder and the file for the person only. What is past the
+    /// time limit goes away here, so it does not depend on a new collection.
+    pub fn open(path: &Path, now: i64) -> Result<Self> {
+        if let Some(folder) = path.parent() {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(folder)?;
+            fs::set_permissions(folder, Permissions::from_mode(0o700))?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(Permissions::from_mode(0o600))?;
+        drop(file);
+
+        let connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_secs(10))?;
+        // What is deleted really leaves the file.
+        connection.pragma_update(None, "secure_delete", "ON")?;
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version > SCHEMA {
+            return Err(Error::NewerHistory);
+        }
+        connection.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS errors(
+                 source INTEGER NOT NULL, program TEXT NOT NULL, unit TEXT NOT NULL, text TEXT NOT NULL,
+                 first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, count INTEGER NOT NULL,
+                 PRIMARY KEY(source, program, unit, text)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS errors_unit ON errors(unit);
+             PRAGMA user_version = 1;
+             COMMIT;",
+        )?;
+        connection.execute("DELETE FROM errors WHERE last_seen < ?1", [now - RETENTION])?;
+        Ok(Self { connection })
+    }
+
+    /// Deletes the whole history. Returns false if there was nothing.
+    pub fn delete(path: &Path) -> io::Result<bool> {
+        let mut journal = path.as_os_str().to_owned();
+        journal.push("-journal");
+        let mut found = false;
+        for file in [path, Path::new(&journal)] {
+            match fs::remove_file(file) {
+                Ok(()) => found = true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(folder) = path.parent() {
+            // It only goes if it is empty: the person may have put something there.
+            let _ = fs::remove_dir(folder);
+        }
+        Ok(found)
+    }
+
+    pub fn groups(&self) -> Result<Vec<ErrorGroup>> {
+        let sql = "SELECT source, program, unit, text, first_seen, last_seen, count FROM errors";
+        let mut query = self.connection.prepare(sql)?;
+        let rows = query.query_map([], |row| {
+            let source = match row.get(0)? {
+                FAILED_UNIT => Source::FailedUnit,
+                UNREADABLE => Source::Unreadable,
+                _ => Source::Message,
+            };
+            Ok(ErrorGroup {
+                key: ErrorKey {
+                    source,
+                    program: row.get(1)?,
+                    unit: row.get(2)?,
+                    text: row.get(3)?,
+                },
+                first_seen: row.get(4)?,
+                last_seen: row.get(5)?,
+                count: row.get::<_, i64>(6)?.unsigned_abs(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn summary(&self) -> Result<Summary> {
+        let groups: i64 = self
+            .connection
+            .query_row("SELECT count(*) FROM errors", [], |r| r.get(0))?;
+        let number = |key| -> Result<Option<i64>> {
+            Ok(get(&self.connection, key)?.and_then(|value| value.parse().ok()))
+        };
+        Ok(Summary {
+            groups: groups.unsigned_abs(),
+            history_start: number("history_start")?,
+            last_collection: number("last_collection")?,
+            limited: get(&self.connection, "limited")?.as_deref() == Some("1"),
+            dropped: number("dropped")?.unwrap_or(0).unsigned_abs(),
+        })
+    }
+
+    /// A whole collection goes in at once or not at all, and two never mix.
+    pub fn begin(&mut self) -> Result<Writer<'_>> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let groups = transaction.query_row("SELECT count(*) FROM errors", [], |row| row.get(0))?;
+        Ok(Writer {
+            transaction,
+            groups,
+            dropped: 0,
+        })
+    }
+}
+
+pub struct Writer<'a> {
+    transaction: Transaction<'a>,
+    groups: i64,
+    /// Errors that did not fit in the limit of groups.
+    pub dropped: u64,
+}
+
+impl Writer<'_> {
+    pub fn get(&self, key: &str) -> Result<Option<String>> {
+        get(&self.transaction, key)
+    }
+
+    pub fn set(&self, key: &str, value: &str) -> Result<()> {
+        let sql =
+            "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value";
+        self.transaction.execute(sql, params![key, value])?;
+        Ok(())
+    }
+
+    /// Adds an error to its group. A unit that is still failed does not count again.
+    pub fn add(&mut self, key: &ErrorKey, first: i64, last: i64) -> Result<()> {
+        let source = match key.source {
+            Source::Message => MESSAGE,
+            Source::FailedUnit => FAILED_UNIT,
+            Source::Unreadable => UNREADABLE,
+        };
+        let updated = self.transaction.prepare_cached(
+            "UPDATE errors SET first_seen = min(first_seen, ?5), last_seen = max(last_seen, ?6),
+                 count = count + (source <> 1 OR ?5 > last_seen)
+             WHERE source = ?1 AND program = ?2 AND unit = ?3 AND text = ?4",
+        )?.execute(params![source, key.program, key.unit, key.text, first, last])?;
+        if updated > 0 {
+            return Ok(());
+        }
+        // There are few failed units, and they are read last: they always fit.
+        if source != FAILED_UNIT && (self.groups >= MAX_GROUPS || self.is_full(&key.unit)?) {
+            self.dropped += 1;
+            return Ok(());
+        }
+        self.transaction
+            .prepare_cached("INSERT INTO errors VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)")?
+            .execute(params![
+                source,
+                key.program,
+                key.unit,
+                key.text,
+                first,
+                last
+            ])?;
+        self.groups += 1;
+        Ok(())
+    }
+
+    fn is_full(&self, unit: &str) -> Result<bool> {
+        let sql = "SELECT count(*) FROM errors WHERE unit = ?1";
+        let count: i64 = self
+            .transaction
+            .prepare_cached(sql)?
+            .query_row([unit], |row| row.get(0))?;
+        Ok(count >= MAX_GROUPS_PER_UNIT)
+    }
+
+    /// Applies the time limit and saves everything.
+    pub fn finish(self, now: i64) -> Result<()> {
+        let before: u64 = self
+            .get("dropped")?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        self.set("dropped", &(before + self.dropped).to_string())?;
+        self.transaction
+            .execute("DELETE FROM errors WHERE last_seen < ?1", [now - RETENTION])?;
+        self.transaction.commit()?;
+        Ok(())
+    }
+}
+
+fn get(connection: &Connection, key: &str) -> Result<Option<String>> {
+    let sql = "SELECT value FROM meta WHERE key = ?1";
+    Ok(connection
+        .query_row(sql, [key], |row| row.get(0))
+        .optional()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_noisy_program_does_not_push_out_the_others() {
+        let folder = std::env::temp_dir().join(format!("verify-store-{}", std::process::id()));
+        let path = folder.join("verify.sqlite");
+        let key = |source, unit: &str, text: String| ErrorKey {
+            source,
+            program: String::new(),
+            unit: unit.to_owned(),
+            text,
+        };
+        let mut store = Store::open(&path, 0).unwrap();
+        let mut writer = store.begin().unwrap();
+        for i in 0..MAX_GROUPS_PER_UNIT + 5 {
+            writer
+                .add(&key(Source::Message, "noisy.service", i.to_string()), 1, 1)
+                .unwrap();
+        }
+        writer
+            .add(
+                &key(Source::Message, "quiet.service", "real".to_owned()),
+                1,
+                1,
+            )
+            .unwrap();
+        writer
+            .add(
+                &key(Source::FailedUnit, "noisy.service", String::new()),
+                1,
+                1,
+            )
+            .unwrap();
+        writer.finish(1).unwrap();
+        let summary = store.summary().unwrap();
+        assert_eq!((summary.groups, summary.dropped), (502, 5));
+
+        // Opening is enough to forget what is past the time limit.
+        let store = Store::open(&path, RETENTION + 2).unwrap();
+        assert_eq!(store.summary().unwrap().groups, 0);
+        assert!(Store::delete(&path).unwrap());
+    }
+}

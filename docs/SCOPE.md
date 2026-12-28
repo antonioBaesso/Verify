@@ -32,6 +32,7 @@ through logs at every breakage.
 - An unknown line is skipped and counted, without stopping the reading.
 
 **F2. New errors**
+- By default, compares with the last transaction that touched packages, even an interrupted one.
 - Reads the journal as JSON (priority `err` or worse) and the failed units, from the system and the user.
 - Groups equal messages, ignoring PIDs, addresses and changing numbers.
 - An error is only "new" if it was not in the history before the change. If that history is short, the screen warns.

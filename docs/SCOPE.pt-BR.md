@@ -32,6 +32,7 @@ logs a cada quebra.
 - Uma linha desconhecida é ignorada e contada, sem derrubar a leitura.
 
 **F2. Erros novos**
+- Por padrão, compara com a última transação que mexeu em pacotes, mesmo interrompida.
 - Lê o journal em JSON (prioridade `err` ou mais grave) e as unidades com falha, do sistema e do usuário.
 - Agrupa mensagens iguais, ignorando PIDs, endereços e números variáveis.
 - Um erro só é "novo" se não aparecia no histórico anterior à mudança. Se esse histórico for curto, a tela avisa.

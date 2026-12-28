@@ -42,6 +42,17 @@ enum Event {
     Irrelevant,
 }
 
+impl History {
+    /// The last transaction that touched packages. An interrupted one counts: it is the most
+    /// likely to break something.
+    pub fn last_change(&self) -> Option<&Transaction> {
+        self.transactions
+            .iter()
+            .rev()
+            .find(|item| !item.changes.is_empty())
+    }
+}
+
 /// Builds the history line by line, without the whole log in memory.
 /// Unknown lines are counted and do not stop the reading.
 #[derive(Default)]
@@ -263,6 +274,22 @@ mod tests {
         let completed: Vec<_> = history.transactions.iter().map(|t| t.completed).collect();
         assert_eq!(completed, [false, false, false, true, false]);
         assert_eq!(history.transactions[2].changes.len(), 1);
+    }
+
+    #[test]
+    fn an_interrupted_transaction_is_the_last_change() {
+        let history = parse_log(&alpm(&[
+            "transaction started",
+            "installed a (1-1)",
+            "transaction completed",
+            "transaction started",
+            "upgraded b (1-1 -> 2-1)",
+            "transaction interrupted",
+            "transaction started",
+            "transaction completed",
+        ]));
+        assert_eq!(history.last_change().unwrap().changes[0].package, "b");
+        assert_eq!(History::default().last_change(), None);
     }
 
     #[test]

@@ -132,7 +132,7 @@ pub fn button(icon: Option<&str>, name: &str, classes: &[&str]) -> gtk::Button {
     button
 }
 
-/// Buttons of which only one is on. `on_choose` receives its position.
+/// Buttons of which only one is on, starting with the first. `on_choose` receives its position.
 pub fn choices(
     names: &[String],
     class: &str,

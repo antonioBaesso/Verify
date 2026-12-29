@@ -142,6 +142,23 @@ fn the_history_is_private_and_can_be_deleted() {
 }
 
 #[test]
+fn a_theme_alone_is_also_data() {
+    let machine = Machine::new("only-theme");
+    let folder = machine.database().parent().unwrap().to_owned();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("theme"), "dark").unwrap();
+    let data = machine.run(&["data"]);
+    assert!(data.contains("Theme chosen for the window: "), "{data}");
+    assert!(data.contains("verify data --delete"), "{data}");
+    assert!(!data.contains("keeps no data"), "{data}");
+    let output = machine.run_in("pt_BR.UTF-8", &["data"]);
+    let data = String::from_utf8(output.stdout).unwrap();
+    assert!(data.contains("Tema escolhido para a janela: "), "{data}");
+    machine.run(&["data", "--delete"]);
+    assert!(!folder.exists());
+}
+
+#[test]
 fn what_is_old_is_forgotten() {
     let machine = Machine::new("old");
     machine.write("entries", &entry("c1", days_ago(100), "boom"));

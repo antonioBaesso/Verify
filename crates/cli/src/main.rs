@@ -110,8 +110,8 @@ fn run(lang: Lang, matches: &ArgMatches) -> Result<()> {
                 let deleted = Store::delete(&path).map_err(|error| at_store(lang, error.into()))?;
                 if deleted {
                     writeln!(out, "{}", lang.pick(
-                        "History deleted. The next collection imports again what the journal still has.\nIf you turned the timer on, turn it off: systemctl --user disable --now verify-collect.timer",
-                        "Histórico apagado. A próxima coleta importa de novo o que o journal ainda tiver.\nSe você ligou o timer, desligue: systemctl --user disable --now verify-collect.timer",
+                        "History deleted. The window follows the theme of the system again. The next collection imports again what the journal still has.\nIf you turned the timer on, turn it off: systemctl --user disable --now verify-collect.timer",
+                        "Histórico apagado. A janela volta a seguir o tema do sistema. A próxima coleta importa de novo o que o journal ainda tiver.\nSe você ligou o timer, desligue: systemctl --user disable --now verify-collect.timer",
                     ))?;
                 } else {
                     writeln!(

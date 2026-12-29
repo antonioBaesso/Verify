@@ -22,16 +22,19 @@ pub fn open(app: &gtk::Application, lang: Lang, log: PathBuf) -> gtk::Applicatio
     ];
     let (errors, errors_page) = errors_page::build(context.clone());
     let (history, history_page) = history_page::build(context);
+    let (themes, follow_system) = themes(lang, theme.clone());
     let data = data_page::build(lang, move || {
         errors_page.forget();
         history_page.forget();
+        theme.forget();
+        follow_system.set_active(true);
     });
     stack.add_named(&errors, Some(places[0]));
     stack.add_named(&history, Some(places[1]));
     stack.add_named(&data, Some(places[2]));
 
     let middle = row(0);
-    middle.append(&sidebar(lang, places, &stack, theme));
+    middle.append(&sidebar(lang, places, &stack, &themes));
     middle.append(&stack);
     let all = column(0);
     all.append(&middle);
@@ -47,7 +50,12 @@ pub fn open(app: &gtk::Application, lang: Lang, log: PathBuf) -> gtk::Applicatio
         .build()
 }
 
-fn sidebar(lang: Lang, places: [&'static str; 3], stack: &gtk::Stack, theme: Theme) -> gtk::Box {
+fn sidebar(
+    lang: Lang,
+    places: [&'static str; 3],
+    stack: &gtk::Stack,
+    themes: &gtk::Box,
+) -> gtk::Box {
     let side = column(4);
     side.add_css_class("side");
     let inside = column(4);
@@ -98,12 +106,13 @@ fn sidebar(lang: Lang, places: [&'static str; 3], stack: &gtk::Stack, theme: The
     let space = column(0);
     space.set_vexpand(true);
     inside.append(&space);
-    inside.append(&themes(lang, theme));
+    inside.append(themes);
     side.append(&inside);
     side
 }
 
-fn themes(lang: Lang, theme: Theme) -> gtk::Box {
+/// The choice of the theme, and its button to follow the system.
+fn themes(lang: Lang, theme: Theme) -> (gtk::Box, gtk::ToggleButton) {
     let card = column(8);
     card.add_css_class("raised");
     card.append(&text(lang.pick("Theme", "Tema"), &["body", "strong"]));
@@ -113,13 +122,24 @@ fn themes(lang: Lang, theme: Theme) -> gtk::Box {
         lang.pick("Dark", "Escuro"),
     ];
     let buttons = row(3);
-    for button in choices(&names.map(str::to_owned), "pill", move |index| {
-        theme.choose([Mode::System, Mode::Light, Mode::Dark][index]);
-    }) {
-        buttons.append(&button);
+    let modes = [Mode::System, Mode::Light, Mode::Dark];
+    let chosen = theme.mode();
+    let all = choices(&names.map(str::to_owned), "pill", move |index| {
+        // Showing what was already chosen is not a new choice.
+        if theme.mode() != modes[index]
+            && let Err(error) = theme.choose(modes[index])
+        {
+            // The window already shows it, so this is no reason to interrupt.
+            let label = lang.pick("Theme not saved", "Tema não salvo");
+            eprintln!("verify-app: {label}: {error}");
+        }
+    });
+    for (button, mode) in all.iter().zip(modes) {
+        button.set_active(mode == chosen || button.is_active());
+        buttons.append(button);
     }
     card.append(&buttons);
-    card
+    (card, all[0].clone())
 }
 
 fn bottom(lang: Lang) -> gtk::Box {

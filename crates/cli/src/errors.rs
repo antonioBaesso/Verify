@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use verify_collector::{Analysis, Summary};
+use verify_collector::{Analysis, Summary, saved_theme};
 use verify_core::errors::{ErrorGroup, RETENTION};
 use verify_core::suspects::Suspects;
 use verify_words::errors::{origin, show_time, text, warnings};
@@ -74,7 +74,23 @@ pub fn print_data(
     path: &Path,
     summary: Option<&Summary>,
 ) -> io::Result<()> {
+    // What is inside is not shown: only the window knows if it is the name of a theme.
+    let has_theme = saved_theme(path).is_some();
+    if has_theme {
+        let label = lang.pick(
+            "Theme chosen for the window",
+            "Tema escolhido para a janela",
+        );
+        writeln!(out, "{label}: {}", path.with_file_name("theme").display())?;
+    }
+    let delete = lang.pick(
+        "To delete everything: verify data --delete",
+        "Para apagar tudo: verify data --delete",
+    );
     let Some(summary) = summary else {
+        if has_theme {
+            return writeln!(out, "\n{delete}");
+        }
         return writeln!(
             out,
             "{}",
@@ -121,12 +137,5 @@ pub fn print_data(
             )
         )?;
     }
-    writeln!(
-        out,
-        "\n{}",
-        lang.pick(
-            "To delete everything: verify data --delete",
-            "Para apagar tudo: verify data --delete"
-        )
-    )
+    writeln!(out, "\n{delete}")
 }

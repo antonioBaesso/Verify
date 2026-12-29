@@ -94,8 +94,8 @@ impl DataPage {
         ));
         texts.append(&text(
             lang.pick(
-                "Deletes the history of Verify and the reading position. It does not delete the journal of the system.",
-                "Apaga o histórico do Verify e a posição de leitura. Não apaga o journal do sistema.",
+                "Deletes the history of Verify, the reading position and the chosen theme. It does not delete the journal of the system.",
+                "Apaga o histórico do Verify, a posição de leitura e o tema escolhido. Não apaga o journal do sistema.",
             ),
             &["body", "muted"],
         ));
@@ -280,12 +280,12 @@ fn kept(lang: Lang) -> gtk::Box {
     let lines = lang.pick(
         [
             "Equal errors are grouped. Verify keeps only the first line and removes the names of the user and of the computer, personal paths, emails, IPs and other numbers in known formats.",
-            "It also keeps the path of the program or the unit that failed, when the computer started (with its boot identifier and kernel), and how far it has read the journal.",
+            "It also keeps the path of the program or the unit that failed, when the computer started (with its boot identifier and kernel), how far it has read the journal, and the theme you chose, which stays until you go back to System or delete the data.",
             "Wi-Fi names, names of other people and passwords typed in the wrong place may still appear.",
         ],
         [
             "Erros iguais são agrupados. O Verify guarda só a primeira linha e remove nomes de usuário e do computador, caminhos pessoais, e-mails, IPs e outros números em formatos conhecidos.",
-            "Também guarda o caminho do programa ou a unidade que falhou, quando o computador iniciou (com o identificador da inicialização e o kernel) e até onde leu o journal.",
+            "Também guarda o caminho do programa ou a unidade que falhou, quando o computador iniciou (com o identificador da inicialização e o kernel), até onde leu o journal e o tema que você escolheu, que fica até você voltar para Sistema ou excluir os dados.",
             "Nomes de Wi-Fi, nomes de outras pessoas e senhas digitadas no lugar errado ainda podem aparecer.",
         ],
     );

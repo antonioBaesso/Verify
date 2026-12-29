@@ -157,6 +157,19 @@ fn speaks_portuguese_in_both_themes() {
     run(&broken("window-pt"), "portuguese", "pt_BR.UTF-8");
 }
 
+#[test]
+fn remembers_the_theme() {
+    let machine = broken("window-theme");
+    let file = machine.database().with_file_name("theme");
+    run(&machine, "choose-dark", "C");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "dark");
+    run(&machine, "dark-again", "C");
+    assert!(!file.exists());
+    // Something else in the file is the same as no choice.
+    std::fs::write(&file, "pink").unwrap();
+    run(&machine, "follows-system", "C");
+}
+
 /// A computer that does not exist, for the pictures of the README: `scripts/make_gif.sh`.
 #[test]
 fn shows_the_example_of_the_readme() {
@@ -238,6 +251,16 @@ fn inside() {
     let window = Window::open();
     match scenario.as_str() {
         "errors" => errors(&window),
+        "choose-dark" => {
+            assert_eq!(window.theme(), "System");
+            window.press("Dark");
+            assert_eq!(window.theme(), "Dark");
+        }
+        "dark-again" => {
+            assert_eq!(window.theme(), "Dark");
+            window.press("System");
+        }
+        "follows-system" => assert_eq!(window.theme(), "System"),
         "history" => history(&window),
         "data" => data(&window),
         "damaged" => damaged(&window),
@@ -328,6 +351,7 @@ fn data(window: &Window) {
     window.press("Local data");
     window.wait_for("state/verify/verify.sqlite");
     window.wait_for("disable --now verify-collect.timer");
+    window.press("Dark");
     window.press("Delete history…");
     window.wait_for("Delete the history?");
     window.press("Cancel");
@@ -339,6 +363,7 @@ fn data(window: &Window) {
     window.wait_for("never");
     let state = std::env::var("XDG_STATE_HOME").unwrap();
     assert!(!PathBuf::from(state).join("verify").exists());
+    assert_eq!(window.theme(), "System");
     // The other pages must not keep what was deleted.
     window.press("Errors");
     window.wait_for("Reading the journal");
@@ -527,6 +552,22 @@ impl Window {
             .downcast::<gtk::Button>()
             .unwrap()
             .emit_clicked();
+    }
+
+    /// The button of the theme that is on.
+    fn theme(&self) -> String {
+        let on = |widget: &gtk::Widget| {
+            let button = widget.downcast_ref::<gtk::ToggleButton>();
+            button.is_some_and(|button| button.is_active() && button.has_css_class("pill"))
+        };
+        let wanted = ["System", "Light", "Dark"];
+        let names = self.find(on).into_iter().filter_map(|button| {
+            let label = button.downcast::<gtk::ToggleButton>().unwrap().label()?;
+            wanted.contains(&label.as_str()).then(|| label.to_string())
+        });
+        let names: Vec<_> = names.collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+        names.concat()
     }
 
     fn select(&self, index: i32) {

@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use verify_core::errors::{ErrorGroup, ErrorKey, Origin, RETENTION, Source};
+use verify_core::errors::{ErrorGroup, ErrorKey, Origin, Source};
 use verify_core::timeline::Boot;
 
-use crate::{Result, schema};
+use crate::retention::forget;
+use crate::{Result, schema, theme};
 
 /// Limits of groups, so a program that makes up messages can neither fill the disk nor push out
 /// the errors of others.
@@ -20,6 +21,7 @@ const MAX_GROUPS_PER_UNIT: i64 = 500;
 const MESSAGE: i64 = 0;
 const FAILED_UNIT: i64 = 1;
 const UNREADABLE: i64 = 2;
+const FAILED_USER_UNIT: i64 = 3;
 
 pub struct Store {
     connection: Connection,
@@ -51,17 +53,23 @@ pub fn default_path() -> Option<PathBuf> {
     Some(state.join("verify/verify.sqlite"))
 }
 
+/// The folder of this file, for the person only.
+pub fn private_folder(path: &Path) -> io::Result<()> {
+    let Some(folder) = path.parent() else {
+        return Ok(());
+    };
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    fs::set_permissions(folder, Permissions::from_mode(0o700))
+}
+
 impl Store {
     /// Opens the database, creating the folder and the file for the person only. What is past the
     /// time limit goes away here, so it does not depend on a new collection.
     pub fn open(path: &Path, now: i64) -> Result<Self> {
-        if let Some(folder) = path.parent() {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)?;
-            fs::set_permissions(folder, Permissions::from_mode(0o700))?;
-        }
+        private_folder(path)?;
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -82,12 +90,12 @@ impl Store {
         Ok(Self { connection })
     }
 
-    /// Deletes the whole history. Returns false if there was nothing.
+    /// Deletes everything Verify keeps. Returns false if there was nothing.
     pub fn delete(path: &Path) -> io::Result<bool> {
         let mut journal = path.as_os_str().to_owned();
         journal.push("-journal");
         let mut found = false;
-        for file in [path, Path::new(&journal)] {
+        for file in [path, Path::new(&journal), &theme::place(path)] {
             match fs::remove_file(file) {
                 Ok(()) => found = true,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -108,6 +116,7 @@ impl Store {
         let rows = query.query_map([], |row| {
             let source = match row.get(0)? {
                 FAILED_UNIT => Source::FailedUnit,
+                FAILED_USER_UNIT => Source::FailedUserUnit,
                 UNREADABLE => Source::Unreadable,
                 _ => Source::Message,
             };
@@ -128,6 +137,10 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn get(&self, key: &str) -> Result<Option<String>> {
+        get(&self.connection, key)
     }
 
     /// Each start of the computer, with its identifier.
@@ -182,10 +195,7 @@ impl Writer<'_> {
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
-        let sql =
-            "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value";
-        self.transaction.execute(sql, params![key, value])?;
-        Ok(())
+        set(&self.transaction, key, value)
     }
 
     pub fn boots(&self) -> Result<Vec<(String, Boot)>> {
@@ -203,16 +213,24 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// One dated after now stays: it may be the clock of now that is wrong.
+    pub fn remove_boot(&self, id: &str, now: i64) -> Result<()> {
+        let sql = "DELETE FROM boots WHERE id = ?1 AND start <= ?2";
+        self.transaction.execute(sql, params![id, now])?;
+        Ok(())
+    }
+
     /// Adds an error to its group. A unit that is still failed does not count again.
     pub fn add(&mut self, key: &ErrorKey, origin: &Origin, first: i64, last: i64) -> Result<()> {
         let source = match key.source {
             Source::Message => MESSAGE,
             Source::FailedUnit => FAILED_UNIT,
+            Source::FailedUserUnit => FAILED_USER_UNIT,
             Source::Unreadable => UNREADABLE,
         };
         let updated = self.transaction.prepare_cached(
             "UPDATE errors SET first_seen = min(first_seen, ?5), last_seen = max(last_seen, ?6),
-                 count = count + (source <> 1 OR ?5 > last_seen),
+                 count = count + (source NOT IN (1, 3) OR ?5 > last_seen),
                  failed_program = coalesce(nullif(?7, ''), failed_program),
                  failed_unit = coalesce(nullif(?8, ''), failed_unit)
              WHERE source = ?1 AND program = ?2 AND unit = ?3 AND text = ?4",
@@ -221,7 +239,8 @@ impl Writer<'_> {
             return Ok(());
         }
         // There are few failed units, and they are read last: they always fit.
-        if source != FAILED_UNIT && (self.groups >= MAX_GROUPS || self.is_full(&key.unit)?) {
+        let failed = [FAILED_UNIT, FAILED_USER_UNIT].contains(&source);
+        if !failed && (self.groups >= MAX_GROUPS || self.is_full(&key.unit)?) {
             self.dropped += 1;
             return Ok(());
         }
@@ -276,24 +295,23 @@ fn boots(connection: &Connection) -> Result<Vec<(String, Boot)>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Deletes what is past the time limit.
-fn forget(connection: &Connection, now: i64) -> Result<()> {
-    let limit = [now - RETENTION];
-    connection.execute("DELETE FROM errors WHERE last_seen < ?1", limit)?;
-    connection.execute("DELETE FROM boots WHERE start < ?1", limit)?;
-    Ok(())
-}
-
-fn get(connection: &Connection, key: &str) -> Result<Option<String>> {
+pub fn get(connection: &Connection, key: &str) -> Result<Option<String>> {
     let sql = "SELECT value FROM meta WHERE key = ?1";
     Ok(connection
         .query_row(sql, [key], |row| row.get(0))
         .optional()?)
 }
 
+pub fn set(connection: &Connection, key: &str, value: &str) -> Result<()> {
+    let sql = "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value";
+    connection.execute(sql, params![key, value])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use verify_core::errors::RETENTION;
 
     #[test]
     fn one_noisy_program_does_not_push_out_the_others() {

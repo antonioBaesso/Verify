@@ -6,6 +6,9 @@ use crate::errors::ErrorGroup;
 const CONTAINERS: [&str; 3] = ["app-flatpak-", "docker-", "libpod-"];
 /// Packages that run the programs of containers. What they depend on is not what failed.
 const LAUNCHERS: [&str; 3] = ["flatpak", "docker", "podman"];
+/// It only loads kernel modules, so its failure is the failure of a module. As the unit of an
+/// `Origin`, it is always the one of the system: a person may give this name to their own.
+pub const MODULE_LOADER: &str = "systemd-modules-load.service";
 /// Units that only hold or report the failures of others.
 const HOLDERS: [&str; 2] = ["user@", "systemd-coredump@"];
 
@@ -15,6 +18,16 @@ pub enum Part {
     Unit,
     /// The running kernel.
     Kernel,
+    /// The running kernel, when a module could not be loaded. The link is weaker: the module may
+    /// come from another package.
+    Module,
+}
+
+impl Part {
+    /// Only changes when the computer restarts.
+    pub fn is_kernel(self) -> bool {
+        matches!(self, Self::Kernel | Self::Module)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +53,10 @@ pub struct Failed {
 }
 
 impl Failed {
-    pub fn is_kernel(&self) -> bool {
-        self.owners.iter().any(|(_, part)| *part == Part::Kernel)
+    /// Whether this package is the running kernel.
+    pub fn is_kernel(&self, package: &str) -> bool {
+        let mut owners = self.owners.iter();
+        owners.any(|(owner, part)| owner == package && part.is_kernel())
     }
 
     /// The last start of a service that stays on. One that runs and ends always starts shortly
@@ -55,7 +70,7 @@ impl Failed {
     pub fn dependency(&self, package: &str) -> Option<&Dependency> {
         let runs_with = |owner: &str| {
             let mut parts = self.owners.iter().filter(|(name, _)| name == owner);
-            !LAUNCHERS.contains(&owner) && parts.any(|(_, part)| *part != Part::Kernel)
+            !LAUNCHERS.contains(&owner) && parts.any(|(_, part)| !part.is_kernel())
         };
         let mut all = self.dependencies.iter();
         all.find(|item| item.package == package && runs_with(&item.needed_by))
@@ -70,16 +85,28 @@ pub fn unit(group: &ErrorGroup) -> &str {
     }
 }
 
+/// What the running kernel has to do with the error. `boots` are the known starts of the computer.
+pub fn kernel_part(group: &ErrorGroup, boots: &[i64], now: i64) -> Option<Part> {
+    let part = if is_from_kernel(group) {
+        Part::Kernel
+    } else if group.origin.unit == MODULE_LOADER {
+        Part::Module
+    } else {
+        return None;
+    };
+    is_from_this_boot(group, boots, now).then_some(part)
+}
+
 /// Only the kernel writes without a program or a unit behind it.
 pub fn is_from_kernel(group: &ErrorGroup) -> bool {
     group.key.program == "kernel" && unit(group).is_empty() && group.origin.program.is_empty()
 }
 
 /// Whether the error was seen since the computer started. Before that, it may be from another
-/// kernel.
-pub fn is_from_this_boot(group: &ErrorGroup, boots: &[i64]) -> bool {
+/// kernel. One dated after now comes from a wrong clock, and its real time is not known.
+fn is_from_this_boot(group: &ErrorGroup, boots: &[i64], now: i64) -> bool {
     let last = boots.iter().max();
-    last.is_some_and(|boot| group.last_seen >= *boot)
+    last.is_some_and(|boot| (*boot..=now).contains(&group.last_seen))
 }
 
 pub fn is_from_container(group: &ErrorGroup) -> bool {
@@ -139,9 +166,20 @@ mod tests {
         assert!(!is_from_kernel(&group("kernel", "a.service", ("", ""))));
         assert!(!is_from_kernel(&group("kernel", "", ("/usr/bin/a", ""))));
         let kernel = group("kernel", "", ("", ""));
-        assert!(is_from_this_boot(&kernel, &[1, 10]));
-        assert!(!is_from_this_boot(&kernel, &[1, 11]));
-        assert!(!is_from_this_boot(&kernel, &[]));
+        assert_eq!(kernel_part(&kernel, &[1, 10], 10), Some(Part::Kernel));
+        assert_eq!(kernel_part(&kernel, &[1, 11], 20), None);
+        assert_eq!(kernel_part(&kernel, &[], 20), None);
+        // The clock was ahead when it was seen.
+        assert_eq!(kernel_part(&kernel, &[1], 9), None);
+    }
+
+    #[test]
+    fn a_module_that_did_not_load_leads_to_the_running_kernel() {
+        let part = |unit, about| kernel_part(&group("x", unit, ("", about)), &[1], 20);
+        assert_eq!(part("init.scope", MODULE_LOADER), Some(Part::Module));
+        // The name alone does not tell whose unit it is.
+        assert_eq!(part(MODULE_LOADER, ""), None);
+        assert_eq!(part("a.service", ""), None);
     }
 
     #[test]
@@ -160,6 +198,7 @@ mod tests {
         };
         assert!(find("app", Part::Program));
         assert!(!find("linux", Part::Kernel));
+        assert!(!find("linux", Part::Module));
         assert!(!find("flatpak", Part::Program));
     }
 

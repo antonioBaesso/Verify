@@ -42,6 +42,12 @@ pub fn reason(lang: Lang, reason: &Reason, name: impl Fn(&str) -> String) -> Str
                 "a mensagem é do kernel, e este é o que está em uso",
             )
             .to_owned(),
+        Reason::Owns(Part::Module) => lang
+            .pick(
+                "what failed loads modules of the kernel, and this is the one running",
+                "o que falhou carrega módulos do kernel, e este é o que está em uso",
+            )
+            .to_owned(),
         Reason::DependencyOf(package) => {
             let package = name(package);
             match lang {

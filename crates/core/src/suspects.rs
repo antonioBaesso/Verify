@@ -67,32 +67,27 @@ pub fn suspects(
     changes: &[Changes],
     boots: &[Boot],
 ) -> Suspects {
-    let kernel = failed.is_kernel();
     let mut found: Vec<(i32, Suspect)> = Vec::new();
     // Newest first, so it wins a tie.
     for group in changes.iter().rev().filter(|c| c.time <= first_seen) {
-        let effect = effect(
-            group.time,
-            first_seen,
-            failed.service_start(),
-            kernel,
-            boots,
-        );
-        // Without a restart, the new kernel never ran.
-        if kernel && matches!(effect, Effect::NotYet) {
-            continue;
-        }
-        // What was already running before the period is not what changed in it.
         let earlier = group.time < since;
-        let started = matches!(effect, Effect::Boot(at) | Effect::Restart(at) if at > since);
-        if earlier && !started {
-            continue;
-        }
         let total = group.transaction.changes.len();
         for change in &group.transaction.changes {
             let Some((score, reasons)) = links(failed, &change.package) else {
                 continue;
             };
+            let kernel = failed.is_kernel(&change.package);
+            let started = failed.service_start();
+            let effect = effect(group.time, first_seen, started, kernel, boots);
+            // Without a restart, the new kernel never ran.
+            if kernel && matches!(effect, Effect::NotYet) {
+                continue;
+            }
+            // What was already running before the period is not what changed in it.
+            let started = matches!(effect, Effect::Boot(at) | Effect::Restart(at) if at > since);
+            if earlier && !started {
+                continue;
+            }
             let (score, mut reasons) = weigh(score, reasons, &effect, first_seen, total);
             if earlier {
                 reasons.push(Reason::ChangedBefore(group.time));
@@ -131,12 +126,14 @@ pub fn suspects(
     }
 }
 
-/// What ties a package to the failure. Owning a part is strong and being a dependency is medium.
+/// What ties a package to the failure. Owning a part is strong. Being a dependency, or the kernel
+/// that did not load a module, is medium.
 fn links(failed: &Failed, package: &str) -> Option<(i32, Vec<Reason>)> {
     let owned = failed.owners.iter().filter(|(owner, _)| owner == package);
     let owned: Vec<_> = owned.map(|(_, part)| Reason::Owns(*part)).collect();
     if !owned.is_empty() {
-        return Some((2, owned));
+        let strong = owned.iter().any(|part| *part != Reason::Owns(Part::Module));
+        return Some((if strong { 2 } else { 1 }, owned));
     }
     let needed_by = failed.dependency(package)?.needed_by.clone();
     Some((1, vec![Reason::DependencyOf(needed_by)]))
@@ -295,6 +292,25 @@ mod tests {
             find(&[at - 2 * MINUTE]).list[0].reasons,
             [Reason::Owns(Part::Kernel)]
         );
+    }
+
+    #[test]
+    fn a_module_that_did_not_load_points_at_the_new_kernel() {
+        let mut failed = owned("systemd", Part::Program);
+        failed.owners.push(("linux".to_owned(), Part::Module));
+        let at = CHANGE + 5 * MINUTE;
+        let find = |boots: &[i64]| find(&failed, at, &["linux", "systemd"], boots).list;
+        let found = find(&[0, at - MINUTE]);
+        assert_eq!(found[1].change.package, "linux");
+        assert_eq!(found[1].confidence, Confidence::Medium);
+        assert_eq!(
+            found[1].reasons,
+            [Reason::Owns(Part::Module), Reason::AfterBoot(1)]
+        );
+        // The kernel needs a restart, but the program does not.
+        let found = find(&[0]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].change.package, "systemd");
     }
 
     #[test]

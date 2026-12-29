@@ -456,3 +456,216 @@ fn a_report_leaves_out_the_words_of_a_program_that_failed() {
     assert!(!report.contains("zelda"), "{report}");
     assert!(machine.errors(&[]).contains("zelda may not"));
 }
+
+/// The messages are the ones of a real Arch with a damaged module.
+#[test]
+fn a_module_that_did_not_load_points_at_the_new_kernel() {
+    let machine = Machine::new("module");
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    machine.write("owners", &format!("{image} is owned by linux 2-1\n"));
+    let changes = ["upgraded linux (1-1 -> 2-1)", "upgraded nano (1-1 -> 2-1)"];
+    machine.write("pacman.log", &log(5, &changes));
+    let time = days_ago(2);
+    let loader = "systemd-modules-load.service";
+    let entries = [
+        entry(
+            "1",
+            time,
+            "Failed to insert module 'pcspkr': Key was rejected by service",
+        )
+        .replace(
+            "\"_SYSTEMD_USER_UNIT\":\"app.service\"",
+            &format!("\"_SYSTEMD_UNIT\":\"{loader}\""),
+        ),
+        entry_with(
+            "2",
+            time,
+            "Failed to start Load Kernel Modules.",
+            &format!("\"_EXE\":\"/usr/lib/systemd/systemd\",\"UNIT\":\"{loader}\""),
+        )
+        .replace(
+            "\"_SYSTEMD_USER_UNIT\":\"app.service\"",
+            "\"_SYSTEMD_UNIT\":\"init.scope\"",
+        ),
+    ];
+    machine.write("entries", &entries.concat());
+
+    boots(&machine, &[days_ago(30)]);
+    let output = machine.errors(&[]);
+    assert_eq!(output.matches("No clear suspect").count(), 2, "{output}");
+
+    boots(&machine, &[days_ago(30), time - MINUTE]);
+    let output = machine.errors(&[]);
+    let suspect = "linux 1-1 -> 2-1 (upgraded, medium confidence)
+        - what failed loads modules of the kernel, and this is the one running
+        - the error first appeared 1 min after the computer started with the change
+";
+    assert_eq!(output.matches(suspect).count(), 2, "{output}");
+    assert!(!output.contains("nano"), "{output}");
+}
+
+/// The clock was days ahead in one start, and right in the next.
+#[test]
+fn a_clock_that_went_back_does_not_hide_the_new_kernel() {
+    let machine = Machine::new("clock-back");
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    machine.write("owners", &format!("{image} is owned by linux 2-1\n"));
+    machine.write("pacman.log", &log(5, &["upgraded linux (1-1 -> 2-1)"]));
+    let line = entry("1", days_ago(2), "gpu hang")
+        .replace("\"_SYSTEMD_USER_UNIT\":\"app.service\",", "")
+        .replace("\"app\"", "\"kernel\",\"_TRANSPORT\":\"kernel\"");
+    machine.write("entries", &line);
+    // It was already kept with the wrong time, as if the computer had started after the error.
+    boots(&machine, &[days_ago(30), days_ago(1)]);
+    let output = machine.errors(&[]);
+    assert!(output.contains("No clear suspect"), "{output}");
+
+    let right = days_ago(2) - MINUTE;
+    boots(&machine, &[days_ago(30), days_ago(1), right]);
+    let found = |output: &str| {
+        assert!(
+            output.contains("linux 1-1 -> 2-1 (upgraded, medium"),
+            "{output}"
+        );
+        // It may have started for the first time in the one with the wrong clock.
+        assert!(!output.contains("computer started"), "{output}");
+    };
+    found(&machine.errors(&[]));
+
+    // The wrong time does not come back when the journal forgets that start.
+    let all = format!(r#"[{{"boot_id":"2","first_entry":{right}000000}}]"#);
+    machine.write("boots", &all);
+    let output = machine.errors(&[]);
+    assert!(output.contains("linux 1-1 -> 2-1"), "{output}");
+}
+
+/// The clock of the current start was behind or ahead, and is right now.
+#[test]
+fn a_wrong_clock_in_the_current_start_does_not_hide_the_new_kernel() {
+    let machine = Machine::new("clock-current");
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    machine.write("owners", &format!("{image} is owned by linux 2-1\n"));
+    machine.write("pacman.log", &log(5, &["upgraded linux (1-1 -> 2-1)"]));
+    let line = entry("1", days_ago(0) - 10 * MINUTE, "gpu hang")
+        .replace("\"_SYSTEMD_USER_UNIT\":\"app.service\",", "")
+        .replace("\"app\"", "\"kernel\",\"_TRANSPORT\":\"kernel\"");
+    machine.write("entries", &line);
+    for wrong in [days_ago(40), days_ago(0) + 180 * MINUTE] {
+        let boot = |id, first, last| {
+            format!(r#"{{"boot_id":"{id}","first_entry":{first}000000,"last_entry":{last}000000}}"#)
+        };
+        let all = [
+            boot(0, days_ago(30), days_ago(20)),
+            boot(1, days_ago(19), days_ago(4)),
+            boot(2, wrong, days_ago(0)),
+        ];
+        machine.write("boots", &format!("[{}]", all.join(",")));
+        let output = machine.errors(&[]);
+        assert!(output.contains("linux 1-1 -> 2-1"), "{output}");
+        assert!(!output.contains("computer started"), "{output}");
+        assert!(
+            output.contains("clock was or may have been wrong: 1."),
+            "{output}"
+        );
+        // The wrong time is not kept.
+        let data = machine.run(&["data"]);
+        assert!(data.contains("Starts of the computer: 2"), "{data}");
+    }
+}
+
+#[test]
+fn the_failed_loader_of_modules_also_points_at_the_new_kernel() {
+    let loader = "systemd-modules-load.service";
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    for (list, suspects) in [("system-units", 1), ("units", 0)] {
+        let machine = Machine::new(&format!("loader-{list}"));
+        machine.write("owners", &format!("{image} is owned by linux 2-1\n"));
+        machine.write("pacman.log", &log(5, &["upgraded linux (1-1 -> 2-1)"]));
+        boots(&machine, &[days_ago(30), days_ago(2) - MINUTE]);
+        machine.write(list, &format!(r#"[{{"unit":"{loader}"}}]"#));
+        let failed = days_ago(2);
+        machine.write(
+            "show",
+            &format!("Id={loader}\nStateChangeTimestamp=@{failed}\n"),
+        );
+        let output = machine.errors(&[]);
+        let text = [
+            "of the system, is in the failed state",
+            "the unit is in the failed state",
+        ];
+        assert!(output.contains(text[suspects]), "{output}");
+        // The person may give this name to their own unit.
+        assert_eq!(
+            output.matches("linux 1-1 -> 2-1").count(),
+            suspects,
+            "{output}"
+        );
+    }
+}
+
+/// The time of a wrong start passes while the computer is still on.
+#[test]
+fn a_start_that_was_ahead_stays_wrong_when_its_time_comes() {
+    let machine = Machine::new("clock-passes");
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    machine.write("owners", &format!("{image} is owned by linux 2-1\n"));
+    machine.write("pacman.log", &log(5, &["upgraded linux (1-1 -> 2-1)"]));
+    let line = entry("1", days_ago(0) - 10 * MINUTE, "gpu hang")
+        .replace("\"_SYSTEMD_USER_UNIT\":\"app.service\",", "")
+        .replace("\"app\"", "\"kernel\",\"_TRANSPORT\":\"kernel\"");
+    machine.write("entries", &line);
+    let start = days_ago(0) + 3;
+    let boot = |id, first, last| {
+        format!(r#"{{"boot_id":"{id}","first_entry":{first}000000,"last_entry":{last}000000}}"#)
+    };
+    let all = [
+        boot(0, days_ago(30), days_ago(4)),
+        boot(1, start, days_ago(0)),
+    ];
+    machine.write("boots", &format!("[{}]", all.join(",")));
+    machine.errors(&[]);
+    while days_ago(0) <= start {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let output = machine.errors(&[]);
+    assert!(output.contains("linux 1-1 -> 2-1"), "{output}");
+    let data = machine.run(&["data"]);
+    assert!(data.contains("Starts of the computer: 1"), "{data}");
+}
+
+/// The clock went back after a quick restart, and only two starts are known to compare.
+#[test]
+fn a_restart_right_after_the_upgrade_with_the_clock_behind() {
+    let machine = Machine::new("clock-quick");
+    let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let image = format!("/usr/lib/modules/{}/vmlinuz", release.trim());
+    machine.write("owners", &format!("{image} is owned by linux 2-1\n"));
+    machine.write("pacman.log", &log(5, &["upgraded linux (1-1 -> 2-1)"]));
+    let boot = |id, first, last| {
+        format!(r#"{{"boot_id":"{id}","first_entry":{first}000000,"last_entry":{last}000000}}"#)
+    };
+    let all = [
+        boot(0, days_ago(6), days_ago(4)),
+        boot(1, days_ago(7), days_ago(0)),
+    ];
+    machine.write("boots", &format!("[{}]", all.join(",")));
+    // The first one may come from the kernel before.
+    for (time, suspects) in [(days_ago(4) - MINUTE, 0), (days_ago(3), 1)] {
+        let line = entry("1", time, "gpu hang")
+            .replace("\"_SYSTEMD_USER_UNIT\":\"app.service\",", "")
+            .replace("\"app\"", "\"kernel\",\"_TRANSPORT\":\"kernel\"");
+        machine.write("entries", &line);
+        machine.run(&["data", "--delete"]);
+        let output = machine.errors(&[]);
+        assert_eq!(
+            output.matches("linux 1-1 -> 2-1").count(),
+            suspects,
+            "{output}"
+        );
+    }
+}

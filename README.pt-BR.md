@@ -16,8 +16,18 @@ suspeitos, sempre com a evidência.
 
 ## Instalar
 
-A versão 0.1.1 foi [lançada](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.1), mas ainda não está no AUR. Lá serão dois pacotes: `verify`, para o
-terminal, e `verify-app`, a janela. Até lá, compile a partir desta pasta. Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd:
+O Verify está no AUR em dois pacotes: [`verify`](https://aur.archlinux.org/packages/verify), para o terminal, e
+[`verify-app`](https://aur.archlinux.org/packages/verify-app), a janela. Isto compila e instala os dois:
+
+```sh
+git clone https://aur.archlinux.org/verify.git
+cd verify
+makepkg -si
+```
+
+Para remover: `sudo pacman -Rs verify verify-app`.
+
+Ou compile a partir desta pasta. Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd:
 
 ```sh
 cargo install --path crates/cli --locked   # o terminal: verify

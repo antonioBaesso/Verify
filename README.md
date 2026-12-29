@@ -16,7 +16,7 @@ always with the evidence.
 
 ## Install
 
-Version 0.1.0 is [released](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.0), but it is not in the AUR yet. There it will be two packages: `verify`, for
+Version 0.1.1 is [released](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.1), but it is not in the AUR yet. There it will be two packages: `verify`, for
 the terminal, and `verify-app`, the window. Until then, build it from this folder. It needs Rust, SQLite and a distribution with pacman and systemd:
 
 ```sh

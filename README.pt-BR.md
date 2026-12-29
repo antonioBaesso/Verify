@@ -16,7 +16,7 @@ suspeitos, sempre com a evidência.
 
 ## Instalar
 
-A versão 0.1.0 foi [lançada](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.0), mas ainda não está no AUR. Lá serão dois pacotes: `verify`, para o
+A versão 0.1.1 foi [lançada](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.1), mas ainda não está no AUR. Lá serão dois pacotes: `verify`, para o
 terminal, e `verify-app`, a janela. Até lá, compile a partir desta pasta. Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd:
 
 ```sh

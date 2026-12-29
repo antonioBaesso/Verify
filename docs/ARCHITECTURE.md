@@ -8,7 +8,7 @@ The reason for each choice is in [SCOPE.md](SCOPE.md). These are the rules. The 
 | Layer | Does | May depend on |
 |---|---|---|
 | `core` | Pure rules: parse, group, compare, pick suspects | nothing |
-| `collector` | Reads pacman, the journal and systemd; writes the SQLite file | `core` |
+| `collector` | Reads pacman, the journal and systemd; writes the SQLite file and the chosen theme | `core` |
 | `words` | Texts for people in both languages, and the report | `core`, `collector` |
 | `cli` | Arguments and text in the terminal | `core`, `collector`, `words` |
 | `app` | GTK 4 window | `core`, `collector`, `words` |

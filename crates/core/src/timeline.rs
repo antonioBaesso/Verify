@@ -10,8 +10,54 @@ pub struct Boot {
     pub start: i64,
     /// Version of the kernel. Empty if it is not known.
     pub kernel: String,
-    /// The journal erased the beginning: it started before this time, and it is not known when.
+    /// It started before this time, and it is not known when: the journal erased the beginning or the
+    /// clock was wrong.
     pub cut: bool,
+}
+
+/// What the order of the starts tells about the time of one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clock {
+    Right,
+    /// It is after now, or does not fit with most of the others.
+    Wrong,
+    /// It contradicts another one, and nothing tells which of them is wrong.
+    Unclear,
+}
+
+/// `starts` are in the order they happened.
+pub fn clocks(starts: &[i64], now: i64) -> Vec<Clock> {
+    let count = starts.len();
+    let possible = |index: &usize| starts[*index] <= now;
+    // How many starts fit together up to each one, and from each one on.
+    let (mut before, mut after) = (vec![0; count], vec![0; count]);
+    for index in (0..count).filter(possible) {
+        let fit = (0..index).filter(|other| starts[*other] <= starts[index]);
+        before[index] = 1 + fit.map(|other| before[other]).max().unwrap_or(0);
+    }
+    for index in (0..count).rev().filter(possible) {
+        let fit = (index + 1..count).filter(|other| starts[*other] >= starts[index]);
+        after[index] = 1 + fit.map(|other| after[other]).max().unwrap_or(0);
+    }
+    let most = before.iter().copied().max().unwrap_or(0);
+    let fits = |index: &usize| before[*index] > 0 && before[*index] + after[*index] == most + 1;
+    // Two that fit in the same position exclude each other.
+    let mut rivals = vec![0; most + 1];
+    for index in (0..count).filter(fits) {
+        rivals[before[index]] += 1;
+    }
+    let clock = |index| match fits(&index) {
+        false => Clock::Wrong,
+        true if rivals[before[index]] > 1 => Clock::Unclear,
+        true => Clock::Right,
+    };
+    (0..count).map(clock).collect()
+}
+
+/// The starts that can be compared with an error. One dated after now was seen while the clock was
+/// ahead, so how long after a start it came is not known.
+pub fn starts_for(first_seen: i64, now: i64, boots: &[Boot]) -> &[Boot] {
+    if first_seen > now { &[] } else { boots }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -180,6 +226,36 @@ mod tests {
         assert_eq!(find(0, 100, Some("d")), [25]);
         assert!(find(0, 100, Some("c")).is_empty());
         assert!(find(50, 0, None).is_empty());
+    }
+
+    #[test]
+    fn finds_the_starts_with_a_wrong_clock() {
+        let found = |starts: &[i64], now| -> String {
+            let letter = |clock| match clock {
+                Clock::Right => 'r',
+                Clock::Wrong => 'w',
+                Clock::Unclear => '?',
+            };
+            clocks(starts, now).into_iter().map(letter).collect()
+        };
+        assert_eq!(found(&[], 99), "");
+        assert_eq!(found(&[1, 5, 5, 9], 9), "rrrr");
+        // Ahead and behind.
+        assert_eq!(found(&[1, 50, 5, 6], 99), "rwrr");
+        assert_eq!(found(&[10, 20, 2, 30], 99), "rrwr");
+        // One against one.
+        assert_eq!(found(&[50, 5], 99), "??");
+        assert_eq!(found(&[1, 50, 5, 60], 99), "r??r");
+        // Many that agree with each other are still wrong if they did not happen yet.
+        assert_eq!(found(&[1, 50, 60, 70, 5], 9), "rwwwr");
+        assert_eq!(found(&[50, 60], 9), "ww");
+    }
+
+    #[test]
+    fn an_error_from_the_future_is_not_compared_with_the_starts() {
+        let boots = [boot(1, "1")];
+        assert_eq!(starts_for(9, 9, &boots).len(), 1);
+        assert!(starts_for(10, 9, &boots).is_empty());
     }
 
     #[test]

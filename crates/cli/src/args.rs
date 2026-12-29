@@ -92,7 +92,7 @@ pub fn command(lang: Lang) -> Command {
                     Arg::new("delete")
                         .long("delete")
                         .action(ArgAction::SetTrue)
-                        .help(t("Deletes the whole history", "Apaga todo o histórico")),
+                        .help(t("Deletes the whole history and the chosen theme", "Apaga todo o histórico e o tema escolhido")),
                 ),
         )
 }

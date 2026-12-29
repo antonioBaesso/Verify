@@ -1,4 +1,4 @@
-//! Reads the system and keeps the history. It only writes to its own database.
+//! Reads the system and keeps the history. It only writes to its own folder.
 
 mod analysis;
 mod boots;
@@ -9,8 +9,10 @@ mod lines;
 mod origins;
 mod packages;
 pub mod pacman_log;
+mod retention;
 mod schema;
 mod store;
+mod theme;
 mod units;
 
 use std::{fmt, io};
@@ -22,6 +24,7 @@ pub use identity::{hide, redactor, system_name};
 use origins::origins;
 pub use pacman_log::parse_time;
 pub use store::{Store, Summary, default_path};
+pub use theme::{save_theme, saved_theme};
 pub use units::timer_enabled;
 
 #[derive(Debug)]

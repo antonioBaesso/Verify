@@ -22,7 +22,7 @@ Logs podem ter nome de usuário, nome da máquina, IPs, caminhos de arquivos, re
 
 1. **Coletar o mínimo.** Só os campos usados por uma funcionalidade. Nada de guardar a linha inteira "por garantia".
 2. **Guardar por tempo definido.** O prazo é documentado, e o que passa dele é apagado.
-3. **Proteger.** Pasta com permissão `0700` e banco com `0600`, em `$XDG_STATE_HOME/verify`.
+3. **Proteger.** Pasta com permissão `0700` e arquivos dela com `0600`, em `$XDG_STATE_HOME/verify`.
 4. **Dar controle.** A pessoa consegue ver onde estão os dados e apagar tudo com um comando.
 5. **Nada sai da máquina.** Sem rede, telemetria ou envio automático de erros.
 6. **Ocultar antes de compartilhar.** O relatório troca dados pessoais por marcadores e mostra a prévia. Ocultação

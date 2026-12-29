@@ -18,7 +18,7 @@ pub struct Origins {
     pub unread: u64,
 }
 
-pub fn origins(groups: &[ErrorGroup], boots: &[i64]) -> Result<Origins> {
+pub fn origins(groups: &[ErrorGroup], boots: &[i64], now: i64) -> Result<Origins> {
     if groups.is_empty() {
         return Ok(Origins {
             failed: Vec::new(),
@@ -34,14 +34,13 @@ pub fn origins(groups: &[ErrorGroup], boots: &[i64]) -> Result<Origins> {
     let mut sources = Vec::new();
     for (group, name) in groups.iter().zip(&names) {
         let details = name.as_ref().and_then(|name| units.get(name));
-        let files = if failures::is_from_kernel(group) {
-            let current = failures::is_from_this_boot(group, boots);
-            Vec::from_iter(current.then(|| (kernel.clone(), Part::Kernel)))
-        } else if failures::is_from_container(group) {
+        let mut files = if failures::is_from_kernel(group) || failures::is_from_container(group) {
             Vec::new()
         } else {
             files(&redactor.restore(&group.origin.program), details)
         };
+        let part = failures::kernel_part(group, boots, now);
+        files.extend(part.map(|part| (kernel.clone(), part)));
         sources.push((files, details));
     }
 

@@ -57,6 +57,7 @@ Fixed rules that can be explained, without AI:
 |---|---|
 | The executable or unit that failed belongs to the changed package | Strong |
 | The changed package is a direct dependency of what failed | Medium |
+| What failed loads kernel modules, and the running kernel belongs to the changed package | Medium |
 | The error appeared shortly after the change took effect | Medium |
 | Many packages changed in the same transaction | Lowers the confidence |
 

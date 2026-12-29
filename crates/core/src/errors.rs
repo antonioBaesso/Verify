@@ -16,6 +16,8 @@ pub enum Source {
     Unreadable,
     /// A systemd unit that is in the failed state.
     FailedUnit,
+    /// Of the person, with the same name as a special one of the system.
+    FailedUserUnit,
 }
 
 /// What makes two errors equal. The texts already went through the `Redactor`.

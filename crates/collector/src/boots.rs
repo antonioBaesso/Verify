@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use verify_core::errors::RETENTION;
-use verify_core::timeline::Boot;
+use verify_core::timeline::{Boot, Clock, clocks};
 
 use crate::journal::{output, run, text};
 use crate::store::{Store, Writer};
@@ -13,8 +13,18 @@ use crate::{Error, Result, package_redactor};
 pub struct Listed {
     pub id: String,
     pub start: i64,
+    /// Time of its last entry, if the journal tells.
+    pub last: Option<i64>,
+    /// Unless it is right, `start` is only the closest that is known.
+    pub clock: Clock,
+    /// It was seen starting after now, which stays wrong when that time passes.
+    pub ahead: bool,
 }
 
+/// Where the identifiers of the ones that were ahead are kept.
+const AHEAD: &str = "ahead_boots";
+
+/// Oldest first, in the order they happened even if the clock went back.
 pub fn list() -> Result<Vec<Listed>> {
     let text = output(
         "journalctl",
@@ -36,9 +46,66 @@ fn parse_boots(json: &str) -> Option<Vec<Listed>> {
         valid.then(|| Listed {
             id: id.to_owned(),
             start,
+            last: boot["last_entry"].as_i64().map(|time| time / 1_000_000),
+            clock: Clock::Right,
+            ahead: false,
         })
     };
     boots.as_array()?.iter().map(boot).collect()
+}
+
+/// Corrects the starts with what is already known and with the order they happened. Returns since
+/// when the journal has entries.
+pub fn place(store: &Store, listed: &mut [Listed], now: i64) -> Result<Option<i64>> {
+    let known = store.boots()?;
+    let first_entries: Vec<_> = listed.iter().map(|boot| boot.start).collect();
+    for boot in &mut *listed {
+        // The journal erases the beginning of the oldest one, so the first time seen is the right one.
+        if let Some((_, old)) = known.iter().find(|(id, _)| *id == boot.id) {
+            boot.start = boot.start.min(old.start);
+        }
+    }
+    let ahead = store.get(AHEAD)?.unwrap_or_default();
+    for boot in &mut *listed {
+        boot.ahead = ahead.split(' ').any(|id| id == boot.id);
+    }
+    // Only the current one: if the clock of now is behind, the others would also seem ahead.
+    if let Some(current) = listed.last_mut() {
+        current.ahead |= current.start > now;
+    }
+    settle(listed, now);
+    let possible = listed.iter().zip(first_entries);
+    let possible = possible.filter(|(boot, _)| boot.clock != Clock::Wrong);
+    Ok(possible.map(|(_, first_entry)| first_entry).min())
+}
+
+/// A start with a wrong clock only keeps what is certain: it came before the next one, or before now.
+fn settle(listed: &mut [Listed], now: i64) {
+    let start = |boot: &Listed| if boot.ahead { i64::MAX } else { boot.start };
+    let starts: Vec<_> = listed.iter().map(start).collect();
+    for (boot, clock) in listed.iter_mut().zip(clocks(&starts, now)) {
+        boot.clock = clock;
+    }
+    let mut latest = now;
+    // The current one started after everything the one before wrote. If it is not clear which of the
+    // two is wrong, this is the one that does not blame a kernel for the errors of another.
+    if let [.., before, current] = listed
+        && before.clock != Clock::Wrong
+        && current.clock != Clock::Right
+        && let Some(last) = before.last
+        && (before.start..now).contains(&last)
+    {
+        current.start = last + 1;
+        latest = current.start;
+    }
+    for boot in listed.iter_mut().rev() {
+        let fits = boot.clock == Clock::Unclear && boot.start <= latest;
+        if fits || boot.clock == Clock::Right {
+            latest = boot.start - 1;
+        } else {
+            boot.start = latest;
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,8 +163,14 @@ pub fn look(store: &Store, listed: &[Listed], now: i64) -> Result<(Vec<Seen>, u6
     let mut unread = 0;
     let oldest = listed.iter().map(|boot| boot.start).min();
     for boot in listed.iter().filter(|boot| boot.start >= now - RETENTION) {
-        let start = boot.start.min(now);
-        // The first time that was seen is the right one.
+        let start = boot.start;
+        if boot.clock != Clock::Right {
+            found.push(Seen {
+                id: boot.id.clone(),
+                boot: unsure(start),
+            });
+            continue;
+        }
         if known
             .iter()
             .any(|(id, old)| *id == boot.id && old.start <= start)
@@ -126,13 +199,36 @@ pub fn look(store: &Store, listed: &[Listed], now: i64) -> Result<(Vec<Seen>, u6
     Ok((found, unread))
 }
 
-/// Keeps what was found. A boot without its beginning is only good for this time.
-pub fn save(writer: &Writer, found: Vec<Seen>) -> Result<Vec<Boot>> {
+fn unsure(start: i64) -> Boot {
+    Boot {
+        start,
+        kernel: String::new(),
+        cut: true,
+    }
+}
+
+/// Keeps what was found. A boot without its beginning is only good for this time, and one that was
+/// kept with a wrong clock goes away. If it is not clear which one is wrong, what was kept stays.
+pub fn save(writer: &Writer, found: Vec<Seen>, listed: &[Listed], now: i64) -> Result<Vec<Boot>> {
+    for boot in listed.iter().filter(|boot| boot.clock == Clock::Wrong) {
+        writer.remove_boot(&boot.id, now)?;
+    }
+    let ahead = listed.iter().filter(|boot| boot.ahead);
+    let ahead: Vec<_> = ahead.map(|boot| boot.id.as_str()).collect();
+    writer.set(AHEAD, &ahead.join(" "))?;
     let (cut, whole): (Vec<_>, Vec<_>) = found.into_iter().partition(|seen| seen.boot.cut);
     for Seen { id, boot } in whole {
         writer.add_boot(&id, &boot)?;
     }
-    let mut boots: Vec<_> = writer.boots()?.into_iter().map(|(_, boot)| boot).collect();
+    // The current one is the last: nothing started after it.
+    let current = listed.last().map_or(now, |boot| boot.start);
+    let doubtful = |id: &str| {
+        let mut unsure = listed.iter().filter(|boot| boot.clock != Clock::Right);
+        unsure.any(|boot| boot.id == id)
+    };
+    let kept = writer.boots()?.into_iter();
+    let kept = kept.filter(|(id, boot)| boot.start <= current && !doubtful(id));
+    let mut boots: Vec<_> = kept.map(|(_, boot)| boot).collect();
     boots.extend(cut.into_iter().map(|seen| seen.boot));
     boots.sort_by_key(|boot| boot.start);
     Ok(boots)
@@ -143,6 +239,7 @@ pub fn save(writer: &Writer, found: Vec<Seen>) -> Result<Vec<Boot>> {
 pub fn recent(writer: &Writer, listed: &[Listed], oldest_allowed: i64) -> Result<Vec<Boot>> {
     let known = writer.boots()?;
     let boot = |listed: &Listed| match known.iter().find(|(id, _)| *id == listed.id) {
+        _ if listed.clock != Clock::Right => unsure(listed.start),
         Some((_, boot)) => boot.clone(),
         None => Boot {
             start: listed.start,
@@ -163,16 +260,99 @@ mod tests {
         let boot = |id: &str, start| Listed {
             id: id.to_owned(),
             start,
+            last: None,
+            clock: Clock::Right,
+            ahead: false,
         };
-        let two =
-            r#"[{"boot_id":"a1","first_entry":9000000},{"boot_id":"b2","first_entry":5000000}]"#;
-        assert_eq!(parse_boots(two), Some(vec![boot("a1", 9), boot("b2", 5)]));
+        let two = r#"[{"boot_id":"a1","first_entry":9000000},
+            {"boot_id":"b2","first_entry":5000000,"last_entry":7000000}]"#;
+        let mut second = boot("b2", 5);
+        second.last = Some(7);
+        assert_eq!(parse_boots(two), Some(vec![boot("a1", 9), second]));
         assert_eq!(parse_boots("[]"), Some(vec![]));
         assert_eq!(parse_boots(""), Some(vec![]));
         let option = r#"[{"boot_id":"--flush","first_entry":1}]"#;
         for bad in ["garbage", r#"[{"x":1}]"#, option] {
             assert_eq!(parse_boots(bad), None);
         }
+    }
+
+    fn listed(starts: &[i64]) -> Vec<Listed> {
+        let boot = |(id, start): (usize, &i64)| Listed {
+            id: id.to_string(),
+            start: *start,
+            last: None,
+            clock: Clock::Right,
+            ahead: false,
+        };
+        starts.iter().enumerate().map(boot).collect()
+    }
+
+    #[test]
+    fn a_start_with_a_wrong_clock_only_says_it_came_before_the_next() {
+        let settled = |mut listed: Vec<Listed>, now| -> Vec<(i64, Clock)> {
+            settle(&mut listed, now);
+            let both = listed.iter().map(|boot| (boot.start, boot.clock));
+            both.collect()
+        };
+        let sure = |start| (start, Clock::Right);
+        let wrong = |start| (start, Clock::Wrong);
+        assert_eq!(settled(listed(&[1, 5]), 9), [sure(1), sure(5)]);
+        assert_eq!(
+            settled(listed(&[1, 50, 5]), 9),
+            [sure(1), wrong(4), sure(5)]
+        );
+        // That time already passed, so the last one may be the wrong one.
+        let unclear = |start| (start, Clock::Unclear);
+        assert_eq!(
+            settled(listed(&[1, 50, 5]), 99),
+            [sure(1), unclear(4), unclear(5)]
+        );
+        // The current one started far behind or ahead, and the others do not change.
+        for start in [2, 50] {
+            let mut boots = listed(&[10, 20, start]);
+            assert_eq!(
+                settled(listed(&[10, 20, start]), 30),
+                [sure(10), sure(20), wrong(30)]
+            );
+            boots[1].last = Some(25);
+            assert_eq!(settled(boots, 30), [sure(10), sure(20), wrong(26)]);
+        }
+        // One against one, but the current one still came after what the other wrote.
+        let mut boots = listed(&[1, 50, 5]);
+        boots[1].last = Some(60);
+        assert_eq!(settled(boots, 99), [sure(1), unclear(50), unclear(61)]);
+    }
+
+    #[test]
+    fn what_was_kept_stays_when_it_is_not_clear_which_clock_is_wrong() {
+        let folder = std::env::temp_dir().join(format!("verify-boots-{}", std::process::id()));
+        let path = folder.join("verify.sqlite");
+        let mut store = Store::open(&path, 99).unwrap();
+        let mut collect = |starts: &[i64]| -> (Vec<i64>, Vec<i64>) {
+            let mut listed = listed(starts);
+            place(&store, &mut listed, 99).unwrap();
+            let writer = store.begin().unwrap();
+            let boot = |item: &Listed| Seen {
+                id: item.id.clone(),
+                boot: Boot {
+                    start: item.start,
+                    kernel: "1".to_owned(),
+                    cut: item.clock != Clock::Right,
+                },
+            };
+            let found = listed.iter().map(boot).collect();
+            let used = save(&writer, found, &listed, 99).unwrap();
+            let kept = writer.boots().unwrap().into_iter();
+            let kept = kept.map(|(_, boot)| boot.start).collect();
+            writer.finish(99).unwrap();
+            (used.iter().map(|boot| boot.start).collect(), kept)
+        };
+        assert_eq!(collect(&[1, 50]).1, [1, 50]);
+        assert_eq!(collect(&[1, 50, 30]), (vec![1, 29, 30], vec![1, 50]));
+        // Now most of them say that it was wrong.
+        assert_eq!(collect(&[1, 50, 30, 40]).1, [1, 30, 40]);
+        assert!(Store::delete(&path).unwrap());
     }
 
     #[test]

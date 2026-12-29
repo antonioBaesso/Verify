@@ -57,6 +57,7 @@ Regras fixas e explicáveis, sem IA:
 |---|---|
 | O executável ou a unidade que falhou pertence ao pacote alterado | Forte |
 | O pacote alterado é dependência direta de quem falhou | Médio |
+| O que falhou carrega módulos do kernel, e o kernel em uso pertence ao pacote alterado | Médio |
 | O erro surgiu pouco depois de a mudança entrar em vigor | Médio |
 | Muitos pacotes mudaram na mesma transação | Reduz a confiança |
 

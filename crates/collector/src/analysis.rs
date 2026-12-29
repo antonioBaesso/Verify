@@ -4,6 +4,7 @@ use verify_core::errors::{Comparison, compare};
 use verify_core::pacman::{History, Transaction};
 use verify_core::redact::Redactor;
 use verify_core::suspects::{Changes, Suspects, suspects};
+use verify_core::timeline::starts_for;
 
 use crate::pacman_log::parse_time;
 use crate::{Collected, Result, Store, collect, origins};
@@ -71,11 +72,14 @@ pub fn analyze(
     starts.dedup();
     let mut unread = 0;
     // Without suspects, the errors are still worth showing.
-    let suspects = origins(&errors.new, &starts).map(|origins| {
+    let suspects = origins(&errors.new, &starts, now).map(|origins| {
         unread = origins.unread;
         let both = origins.failed.iter().zip(&errors.new);
-        both.map(|(failed, group)| suspects(failed, group.first_seen, since, &changes, &boots))
-            .collect()
+        both.map(|(failed, group)| {
+            let boots = starts_for(group.first_seen, now, &boots);
+            suspects(failed, group.first_seen, since, &changes, boots)
+        })
+        .collect()
     });
     transactions.retain(|(time, _)| *time >= since);
 

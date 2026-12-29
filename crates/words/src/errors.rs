@@ -34,6 +34,10 @@ pub fn text(lang: Lang, key: &ErrorKey) -> &str {
         Source::FailedUnit => {
             lang.pick("the unit is in the failed state", "a unidade está em falha")
         }
+        Source::FailedUserUnit => lang.pick(
+            "the unit of your user, and not the one of the system, is in the failed state",
+            "a unidade do seu usuário, e não a do sistema, está em falha",
+        ),
         Source::Unreadable => lang.pick(
             "the message is too long to read",
             "a mensagem é grande demais para ler",
@@ -146,6 +150,11 @@ pub fn collection_warnings(lang: Lang, collected: &Collected, dropped: u64) -> V
             collected.unknown_lines,
             "System records not recognized",
             "Registros do sistema não reconhecidos",
+        ),
+        (
+            collected.wrong_clocks,
+            "Starts of the computer left out, because the clock was or may have been wrong",
+            "Inicializações do computador deixadas de fora, porque o relógio estava ou podia estar errado",
         ),
         (
             dropped,

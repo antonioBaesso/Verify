@@ -16,8 +16,8 @@ suspeitos, sempre com a evidência.
 
 ## Instalar
 
-Ainda não há release. A versão 0.1.0 ficará no AUR, em dois pacotes: `verify`, para o terminal, e `verify-app`, a janela.
-Até lá, compile a partir desta pasta. Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd:
+A versão 0.1.0 foi [lançada](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.0), mas ainda não está no AUR. Lá serão dois pacotes: `verify`, para o
+terminal, e `verify-app`, a janela. Até lá, compile a partir desta pasta. Precisa do Rust, do SQLite e de uma distribuição com pacman e systemd:
 
 ```sh
 cargo install --path crates/cli --locked   # o terminal: verify
@@ -50,12 +50,16 @@ Regras fixas, sem IA. Um pacote só é suspeito se tiver ligação com o que fal
 |---|---|
 | O programa, a unidade ou o kernel em uso que falhou pertence ao pacote | Forte |
 | O que falhou depende diretamente do pacote. No empate, vem antes o que menos pacotes usam | Média |
+| O que falhou carrega módulos do kernel, e o kernel em uso pertence ao pacote | Média |
 | O erro surgiu até 1 hora depois de o computador ou o serviço iniciar pela primeira vez com a mudança | Média |
 | O serviço não reiniciou depois da mudança | Diminui a confiança |
 | 20 ou mais pacotes mudaram juntos | Diminui a confiança |
 
 Um kernel novo só é suspeito depois que o computador reinicia, mesmo que outros pacotes mudem nesse meio-tempo. Sem ligação, o Verify diz "nenhum suspeito claro". É o que
 acontece com programas em Flatpak, contêineres e drivers que ficam fora do pacote do kernel.
+
+Um limite conhecido: o erro de um serviço de um usuário conta como o mesmo de um do sistema se os dois serviços tiverem a
+mesma descrição. O suspeito pode então ser o errado, ou um erro novo pode aparecer como antigo.
 
 ### Testado quebrando coisas
 
@@ -74,6 +78,9 @@ acertou 3 das 7 quebras causadas por um pacote. Nas outras 4 ele não apontou ni
 | Erro na configuração do `nginx`, depois de uma atualização do `nano` | **Acertou:** "sem suspeito claro", já que nenhum pacote tem culpa |
 | Nada, só reiniciar | **Acertou:** "sem suspeito claro" para os erros do próprio sistema |
 
+Estes resultados são da versão 0.1.0. Desde então, um serviço que não consegue carregar um módulo aponta para o kernel novo.
+Isso é testado com as mensagens dessa máquina, mas as quebras não foram repetidas.
+
 São poucos casos, escolhidos por quem escreveu o programa: mostram como ele se comporta e não são uma taxa de acerto.
 
 ## Seus dados
@@ -82,10 +89,10 @@ O journal apaga registros antigos, então o Verify guarda o próprio histórico 
 computador iniciou, e com qual kernel, por 90 dias, e só você pode lê-lo.
 Erros iguais viram um só, e apenas a primeira linha é guardada, sem o seu nome, o nome do computador, pastas pessoais,
 e-mails, IPs e outros números. Essa limpeza só reconhece formatos conhecidos: nomes
-de redes Wi-Fi, nomes de outras pessoas e uma senha digitada no lugar errado podem ficar. O Verify também guarda o ponto
+de redes Wi-Fi, nomes de outras pessoas e uma senha digitada no lugar errado podem ficar. O Verify também guarda o tema que você escolheu para a janela, o ponto
 onde parou de ler o journal, o identificador de cada inicialização do computador e, para cada erro, o caminho do programa e a unidade que falhou.
 O caminho de um programa na sua pasta pessoal não é guardado, mas o nome e a mensagem dele são. O que passa dos
-90 dias é apagado na próxima vez que o Verify abre o histórico.
+90 dias é apagado na próxima vez que o Verify abre o histórico. O que foi guardado enquanto o relógio do computador estava adiantado pode ficar mais tempo. O tema fica até você voltar para "Sistema" ou apagar os dados.
 
 O `verify report` esconde os mesmos dados e mostra tudo antes de você copiar. Nomes e versões de
 pacotes aparecem nele, sem o seu nome de usuário e sem o nome do computador. A exceção é um computador com o nome da
@@ -114,7 +121,7 @@ Para desligar: `systemctl --user disable --now verify-collect.timer`.
 
 Tem três páginas: **Erros** (novos e recorrentes, com evidência, suspeitos e o relatório), **Histórico** (pacotes,
 reinicializações, kernels e erros em ordem, por período e pacote) e **Dados locais** (o que é guardado e como apagar).
-O tema segue o sistema, ou você escolhe claro ou escuro. Para abrir sem instalar:
+O tema segue o sistema, ou você escolhe claro ou escuro, e o Verify lembra a escolha. Para abrir sem instalar:
 
 ```sh
 cargo run --release -p verify-app

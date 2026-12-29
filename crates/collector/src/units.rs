@@ -13,6 +13,8 @@ const DETAILS: &str = "--property=Names,Type,FragmentPath,SourcePath,ExecStart,\
 
 pub struct FailedUnit {
     pub name: String,
+    /// Of the system, and not of the person.
+    pub of_system: bool,
     /// When it failed, if systemd knows.
     pub since: Option<i64>,
 }
@@ -147,6 +149,7 @@ fn read(scope: &str) -> Result<(Vec<FailedUnit>, u64)> {
     let details = output("systemctl", &args)?;
     let units = names.iter().map(|name| FailedUnit {
         name: name.clone(),
+        of_system: scope == "--system",
         since: since(&details, name),
     });
     Ok((units.collect(), skipped))

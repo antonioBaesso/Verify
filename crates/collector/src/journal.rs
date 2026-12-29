@@ -4,6 +4,7 @@ use std::io::{BufReader, Read};
 use std::process::{Child, Command, Output, Stdio};
 
 use serde_json::Value;
+use verify_core::failures::MODULE_LOADER;
 
 use crate::lines::{Line, next_line};
 use crate::{Error, Result};
@@ -160,20 +161,29 @@ fn parse(line: &str) -> Option<Entry> {
     let (writer, unit, user_unit) = (own("_EXE"), own("_SYSTEMD_UNIT"), own("_SYSTEMD_USER_UNIT"));
     // Only the journal writes the fields that start with `_`. The others count when these confirm
     // who sent them. It is not proof: a person can still run a program with other code inside.
+    let of_person = |name: &str| field(name).filter(|unit| unit != MODULE_LOADER && is_unit(unit));
     let (failed_program, failed_unit) = match writer.as_str() {
         COREDUMP if unit.starts_with("systemd-coredump@") => (
             own("COREDUMP_EXE"),
-            field("COREDUMP_USER_UNIT").unwrap_or_else(|| own("COREDUMP_UNIT")),
+            match field("COREDUMP_USER_UNIT") {
+                Some(_) => of_person("COREDUMP_USER_UNIT").unwrap_or_default(),
+                None => own("COREDUMP_UNIT"),
+            },
         ),
         manager if MANAGERS.contains(&manager) && user_unit == "init.scope" => {
-            (String::new(), own("USER_UNIT"))
+            (String::new(), of_person("USER_UNIT").unwrap_or_default())
         }
         manager if MANAGERS.contains(&manager) && unit == "init.scope" => {
             (String::new(), own("UNIT"))
         }
         reporter if reporter == COREDUMP || MANAGERS.contains(&reporter) => Default::default(),
+        _ if unit == MODULE_LOADER => (writer, unit),
         _ => (writer, String::new()),
     };
+    // Without a name that is certain, the errors of the person do not mix with the ones the system
+    // manager writes, which have the same unit.
+    let named = MANAGERS.contains(&own("_EXE").as_str()) && of_person("USER_UNIT").is_some();
+    let doubtful = user_unit == MODULE_LOADER || (user_unit == "init.scope" && !named);
     // Any program can call itself the kernel.
     let kernel = own("_TRANSPORT") == "kernel";
     let name = |field_name| field(field_name).filter(|name| kernel || name != "kernel");
@@ -186,10 +196,17 @@ fn parse(line: &str) -> Option<Entry> {
             .or_else(|| name("_COMM"))
             .unwrap_or_default(),
         unit: field("_SYSTEMD_USER_UNIT")
+            .filter(|_| !doubtful)
             .or_else(|| field("_SYSTEMD_UNIT"))
             .unwrap_or_default(),
         message: text(&data["MESSAGE"]),
     })
+}
+
+/// systemd takes no other name. One with hidden characters would look like another after cleaning.
+fn is_unit(name: &str) -> bool {
+    let valid = |c: char| c.is_ascii_alphanumeric() || ":-_.\\@".contains(c);
+    name.chars().all(valid)
 }
 
 /// The journal sends text, a list of bytes (outside UTF-8) or a list of repeated values.
@@ -260,6 +277,54 @@ mod tests {
             pair("", "")
         );
         assert_eq!(failed(r#""_COMM":"x""#), pair("", ""));
+    }
+
+    #[test]
+    fn only_the_system_has_the_loader_of_modules() {
+        let failed_unit = |fields: &str| {
+            let fields = fields.replace("LOADER", MODULE_LOADER);
+            let line = format!(r#"{{"__CURSOR":"c","__REALTIME_TIMESTAMP":"1",{fields}}}"#);
+            let entry = parse(&line).unwrap();
+            (entry.failed_unit, entry.unit)
+        };
+        let manager = r#""_EXE":"/usr/lib/systemd/systemd""#;
+        let crash = format!(r#""_EXE":"{COREDUMP}","_SYSTEMD_UNIT":"systemd-coredump@1.service""#);
+        for of_system in [
+            r#""_EXE":"/usr/bin/a","_SYSTEMD_UNIT":"LOADER""#.to_owned(),
+            format!(r#"{manager},"_SYSTEMD_UNIT":"init.scope","UNIT":"LOADER""#),
+            format!(r#"{crash},"COREDUMP_UNIT":"LOADER""#),
+        ] {
+            assert_eq!(failed_unit(&of_system).0, MODULE_LOADER, "{of_system}");
+        }
+        // A person may give this name to their own unit.
+        let person = r#""_SYSTEMD_UNIT":"user@1000.service""#;
+        for of_person in [
+            format!(r#""_EXE":"/usr/bin/a",{person},"_SYSTEMD_USER_UNIT":"LOADER""#),
+            format!(r#"{manager},{person},"_SYSTEMD_USER_UNIT":"init.scope","USER_UNIT":"LOADER""#),
+            format!(r#"{crash},"COREDUMP_UNIT":"user@1000.service","COREDUMP_USER_UNIT":"LOADER""#),
+        ] {
+            let (failed, unit) = failed_unit(&of_person);
+            assert_eq!(failed, "", "{of_person}");
+            // Where the errors of the system would be.
+            assert!(![MODULE_LOADER, "init.scope"].contains(&unit.as_str()));
+        }
+        // Any program of the person can move to this unit.
+        let other = format!(r#""_EXE":"/usr/bin/a",{person},"_SYSTEMD_USER_UNIT":"init.scope""#);
+        assert_eq!(failed_unit(&other).1, "user@1000.service");
+        let named = format!(
+            r#"{manager},{person},"_SYSTEMD_USER_UNIT":"init.scope","USER_UNIT":"a.service""#
+        );
+        assert_eq!(
+            failed_unit(&named),
+            ("a.service".to_owned(), "init.scope".to_owned())
+        );
+        for disguised in ["LOADER ", "\\u200bLOADER"] {
+            let fields = format!(
+                r#"{manager},{person},"_SYSTEMD_USER_UNIT":"init.scope","USER_UNIT":"{disguised}""#
+            );
+            let expected = (String::new(), "user@1000.service".to_owned());
+            assert_eq!(failed_unit(&fields), expected, "{disguised}");
+        }
     }
 
     #[test]

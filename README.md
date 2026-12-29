@@ -16,8 +16,8 @@ always with the evidence.
 
 ## Install
 
-There is no release yet. Version 0.1.0 will be in the AUR, in two packages: `verify`, for the terminal, and `verify-app`,
-the window. Until then, build it from this folder. It needs Rust, SQLite and a distribution with pacman and systemd:
+Version 0.1.0 is [released](https://github.com/antonioBaesso/Verify/releases/tag/v0.1.0), but it is not in the AUR yet. There it will be two packages: `verify`, for
+the terminal, and `verify-app`, the window. Until then, build it from this folder. It needs Rust, SQLite and a distribution with pacman and systemd:
 
 ```sh
 cargo install --path crates/cli --locked   # the terminal: verify
@@ -51,12 +51,16 @@ Fixed rules, without AI. A package is only a suspect if it has a link to what fa
 |---|---|
 | The program, the unit or the running kernel that failed belongs to the package | Strong |
 | What failed directly depends on the package. On a tie, the one fewer packages need comes first | Medium |
+| What failed loads kernel modules, and the running kernel belongs to the package | Medium |
 | The error appeared up to 1 hour after the computer or the service first started with the change | Medium |
 | The service did not restart after the change | Lowers the confidence |
 | 20 or more packages changed together | Lowers the confidence |
 
 A new kernel is only a suspect after the computer restarts, even if other packages changed in between. Without a link, Verify says "no clear suspect". That is what
 happens with Flatpak programs, containers and drivers kept outside the kernel package.
+
+A known limit: an error of a service of a user counts as the same as one of the system if both services have the same
+description. The suspect may then be the wrong one, or a new error may appear as an old one.
 
 ### Tested by breaking things
 
@@ -75,6 +79,9 @@ right in 3 of the 7 breakages caused by a package. In the other 4 it named nobod
 | Mistake in the configuration of `nginx`, after an update of `nano` | **Right:** "no clear suspect", since no package is to blame |
 | Nothing, only a restart | **Right:** "no clear suspect" for the errors of the system itself |
 
+These results are from version 0.1.0. Since then, a service that fails to load a module points at the new kernel. That is
+tested with the messages of this machine, but the breakages were not repeated.
+
 These are few cases, chosen by who wrote the program, so they show how it behaves and are not a success rate.
 
 ## Your data
@@ -84,9 +91,9 @@ computer started, with which kernel, for 90 days, readable only by you. Equal
 errors become one, and only their first line is kept, without your name, the name of the computer, home folders, email
 addresses, IP addresses or other numbers. This cleaning only recognizes known
 formats: Wi-Fi names, names of other people and a password typed in the wrong place may stay. Verify also keeps the
-position where it stopped reading the journal, the identifier of each start of the computer and, for each error, the path of the program and the unit that failed.
+theme you chose for the window, the position where it stopped reading the journal, the identifier of each start of the computer and, for each error, the path of the program and the unit that failed.
 The path of a program in your home folder is not kept, but its name and its message are. What is past the
-90 days goes away the next time Verify opens the history.
+90 days goes away the next time Verify opens the history. What was kept while the clock of the computer was ahead may stay longer. The theme stays until you go back to "System" or delete the data.
 
 `verify report` hides the same data and shows everything before you copy it. Names and
 versions of packages appear in it, without your user name or the name of the computer. The exception is a computer named
@@ -115,7 +122,7 @@ To turn it off: `systemctl --user disable --now verify-collect.timer`.
 
 It has three pages: **Errors** (new and recurring ones, with evidence, suspects and the report), **History** (packages,
 restarts, kernels and errors in order, by period and package) and **Local data** (what is kept, and how to delete it).
-The theme follows the system, or you pick light or dark. To open it without installing:
+The theme follows the system, or you pick light or dark, and Verify remembers it. To open it without installing:
 
 ```sh
 cargo run --release -p verify-app

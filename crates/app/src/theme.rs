@@ -1,10 +1,12 @@
 //! Colors of the design and the choice between light and dark.
 
 use std::cell::Cell;
+use std::io;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+use verify_collector::{default_path, save_theme, saved_theme};
 
 pub struct Palette {
     pub colors: [(&'static str, &'static str); 19],
@@ -67,6 +69,24 @@ pub enum Mode {
     Dark,
 }
 
+impl Mode {
+    /// How it is saved. Following the system is the same as no choice.
+    fn name(self) -> Option<&'static str> {
+        match self {
+            Self::System => None,
+            Self::Light => Some("light"),
+            Self::Dark => Some("dark"),
+        }
+    }
+
+    fn saved() -> Self {
+        let name = default_path().and_then(|path| saved_theme(&path));
+        let mut modes = [Self::Light, Self::Dark].into_iter();
+        let known = modes.find(|mode| mode.name() == name.as_deref());
+        known.unwrap_or(Self::System)
+    }
+}
+
 #[derive(Clone)]
 pub struct Theme {
     provider: gtk::CssProvider,
@@ -78,7 +98,7 @@ impl Theme {
     pub fn install() -> Self {
         let theme = Self {
             provider: gtk::CssProvider::new(),
-            mode: Rc::new(Cell::new(Mode::System)),
+            mode: Rc::new(Cell::new(Mode::saved())),
             system_is_dark: Rc::new(Cell::new(false)),
         };
         if let Some(settings) = gtk::Settings::default() {
@@ -96,8 +116,20 @@ impl Theme {
         theme
     }
 
-    pub fn choose(&self, mode: Mode) {
+    pub fn mode(&self) -> Mode {
+        self.mode.get()
+    }
+
+    /// Shows it and saves it. An error only means that it was not saved.
+    pub fn choose(&self, mode: Mode) -> io::Result<()> {
         self.mode.set(mode);
+        self.apply();
+        default_path().map_or(Ok(()), |path| save_theme(&path, mode.name()))
+    }
+
+    /// The choice was deleted with everything else.
+    pub fn forget(&self) {
+        self.mode.set(Mode::System);
         self.apply();
     }
 

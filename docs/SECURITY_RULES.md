@@ -21,7 +21,7 @@ Logs may hold user names, host names, IP addresses, file paths, Wi-Fi networks a
 
 1. **Collect the minimum.** Only fields a feature uses. Never keep the whole line "just in case".
 2. **Keep it for a set time.** The limit is documented, and what is past it is deleted.
-3. **Protect it.** The folder has mode `0700` and the database `0600`, in `$XDG_STATE_HOME/verify`.
+3. **Protect it.** The folder has mode `0700` and the files in it `0600`, in `$XDG_STATE_HOME/verify`.
 4. **Give control.** The person can see where the data is and delete everything with one command.
 5. **Nothing leaves the machine.** No network, telemetry or automatic error reports.
 6. **Redact before sharing.** The report replaces personal data with markers and shows a preview. Automatic redaction can

@@ -872,7 +872,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "verify-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gtk4",
  "verify-collector",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "verify-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "verify-collector",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "verify-collector"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jiff",
  "rusqlite",
@@ -902,11 +902,11 @@ dependencies = [
 
 [[package]]
 name = "verify-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "verify-words"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jiff",
  "verify-collector",

@@ -8,8 +8,8 @@ publish.workspace = true
 
 [dependencies]
 jiff = "1.1.1"
-verify-collector = { version = "0.1.0", path = "../collector" }
-verify-core = { version = "0.1.0", path = "../core" }
+verify-collector = { version = "0.1.1", path = "../collector" }
+verify-core = { version = "0.1.1", path = "../core" }
 
 [lints]
 workspace = true

@@ -8,7 +8,7 @@ O motivo de cada escolha está em [SCOPE.pt-BR.md](SCOPE.pt-BR.md). Aqui ficam a
 | Camada | Faz | Pode depender de |
 |---|---|---|
 | `core` | Regras puras: interpretar, agrupar, comparar, escolher suspeitos | nenhuma |
-| `collector` | Lê pacman, journal e systemd; grava o SQLite | `core` |
+| `collector` | Lê pacman, journal e systemd; grava o SQLite e o tema escolhido | `core` |
 | `words` | Textos para pessoas nos dois idiomas, e o relatório | `core`, `collector` |
 | `cli` | Argumentos e texto no terminal | `core`, `collector`, `words` |
 | `app` | Janela em GTK 4 | `core`, `collector`, `words` |
